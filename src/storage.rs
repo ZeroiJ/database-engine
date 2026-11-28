@@ -1,6 +1,6 @@
 use crate::btree::{BTree, Row, BTREE_DEGREE};
 use crate::buffer::BufferPoolManager;
-use crate::catalog::{Catalog, TableMeta};
+use crate::catalog::{Catalog, IndexMeta, TableMeta};
 use crate::disk::{DiskManager, RecordId};
 use crate::disk_btree::{DiskBTree, DiskBTreeNode};
 use crate::parser::{ColumnDef, Condition, DataType, Operator, Value, WhereClause};
@@ -151,6 +151,8 @@ impl Database {
         match value {
             Value::Integer(n) => *n,
             Value::Float(f) => {
+                // Normalize -0.0 to +0.0 so both share the same ordered key.
+                let f = if *f == 0.0 { 0.0 } else { *f };
                 // IEEE 754 ordered mapping: preserves f64 ordering as i64
                 let bits = f.to_bits();
                 let ordered = if (bits as i64) < 0 {
@@ -941,11 +943,96 @@ impl DiskDatabase {
         let bpm = Arc::new(Mutex::new(BufferPoolManager::new(DEFAULT_BUFFER_POOL_SIZE, dm)));
         let catalog = Catalog::load(bpm.clone())?;
 
-        Ok(DiskDatabase {
+        let mut db = DiskDatabase {
             buffer_pool: bpm,
             catalog,
             db_path: path.to_string(),
             secondary_indexes: HashMap::new(),
+        };
+        db.load_persisted_indexes()?;
+        Ok(db)
+    }
+
+    fn load_persisted_indexes(&mut self) -> Result<(), String> {
+        let index_metas = self.catalog.indexes().to_vec();
+        for idx_meta in index_metas {
+            let index =
+                self.build_secondary_index(&idx_meta.table, &idx_meta.name, &idx_meta.column)?;
+            self.secondary_indexes.insert(idx_meta.name, index);
+        }
+        Ok(())
+    }
+
+    fn column_index_key(value: &Value, col_type: &DataType) -> Option<i64> {
+        match (value, col_type) {
+            (Value::Integer(n), DataType::Int) => Some(*n),
+            (Value::Float(f), DataType::Float) if !f.is_nan() => {
+                Some(Database::value_to_index_key(&Value::Float(*f)))
+            }
+            (Value::Integer(n), DataType::Float) => {
+                Some(Database::value_to_index_key(&Value::Float(*n as f64)))
+            }
+            (Value::Boolean(b), DataType::Boolean) => Some(if *b { 1 } else { 0 }),
+            (Value::Text(s), DataType::Text) => {
+                Some(Database::value_to_index_key(&Value::Text(s.clone())))
+            }
+            _ => None,
+        }
+    }
+
+    fn build_secondary_index(
+        &self,
+        table: &str,
+        index_name: &str,
+        column: &str,
+    ) -> Result<Index, String> {
+        let meta = self
+            .catalog
+            .get_table(table)
+            .ok_or_else(|| format!("Table not found: {}", table))?;
+
+        let col_idx = meta
+            .columns
+            .iter()
+            .position(|c| c.name == column)
+            .ok_or_else(|| format!("Column '{}' not found in table '{}'", column, table))?;
+        let col_type = meta.columns[col_idx].data_type.clone();
+
+        let heap = TableHeap::open(
+            self.buffer_pool.clone(),
+            meta.heap_first_page_id,
+            meta.heap_last_page_id,
+        );
+        let all_rows = heap.scan()?;
+        let row_by_rid: HashMap<RecordId, &Row> =
+            all_rows.iter().map(|(rid, row)| (*rid, row)).collect();
+
+        let primary_index = DiskBTree::new(self.buffer_pool.clone(), meta.index_root_page_id);
+        let entries = primary_index.inorder();
+
+        let mut index_tree = IndexBTree::new(BTREE_DEGREE);
+
+        for (row_id, record_id) in &entries {
+            if let Some(row) = row_by_rid.get(record_id) {
+                if let Some(col_val) = row.get(col_idx) {
+                    let key = Self::column_index_key(col_val, &col_type)
+                        .unwrap_or_else(|| Database::value_to_index_key(col_val));
+                    if let Some(existing) = index_tree.search(key) {
+                        let mut row_ids = existing;
+                        row_ids.push(*row_id);
+                        index_tree.insert(key, row_ids);
+                    } else {
+                        index_tree.insert(key, vec![*row_id]);
+                    }
+                }
+            }
+        }
+
+        Ok(Index {
+            name: index_name.to_string(),
+            table: table.to_string(),
+            column: column.to_string(),
+            tree: index_tree,
         })
     }
 
@@ -990,12 +1077,16 @@ impl DiskDatabase {
         };
 
         self.catalog.add_table(meta)?;
+        self.flush()?;
         Ok(())
     }
 
     /// Drop a table.
     pub fn drop_table(&mut self, name: String) -> Result<(), String> {
         self.catalog.remove_table(&name)?;
+        self.secondary_indexes.retain(|_, idx| idx.table != name);
+        self.catalog.remove_indexes_for_table(&name)?;
+        self.flush()?;
         // Note: pages are not reclaimed (no free-list yet). This is acceptable
         // for now; a future improvement would add page reclamation.
         Ok(())
@@ -1027,9 +1118,13 @@ impl DiskDatabase {
 
         let mut idx_keys: Vec<(String, i64)> = Vec::new();
         for idx in self.secondary_indexes.values() {
+            if idx.table != table {
+                continue;
+            }
             if let Some(col_idx) = meta.columns.iter().position(|c| c.name == idx.column) {
                 if let Some(col_val) = values.get(col_idx) {
-                    let key = Database::value_to_index_key(col_val);
+                    let key = Self::column_index_key(col_val, &meta.columns[col_idx].data_type)
+                        .unwrap_or_else(|| Database::value_to_index_key(col_val));
                     idx_keys.push((idx.name.clone(), key));
                 }
             }
@@ -1045,7 +1140,9 @@ impl DiskDatabase {
             if let Some(idx) = self.secondary_indexes.get_mut(idx_name) {
                 if let Some(existing) = idx.tree.search(*key) {
                     let mut row_ids = existing;
-                    row_ids.push(row_id);
+                    if !row_ids.contains(&row_id) {
+                        row_ids.push(row_id);
+                    }
                     idx.tree.insert(*key, row_ids);
                 } else {
                     idx.tree.insert(*key, vec![row_id]);
@@ -1053,14 +1150,27 @@ impl DiskDatabase {
             }
         }
 
-        // Update catalog metadata
+        // Update catalog metadata in buffer pool (persisted on flush)
         let meta = self.catalog.get_table_mut(&table).unwrap();
         meta.next_row_id = row_id + 1;
         meta.heap_last_page_id = heap.last_page_id;
         meta.index_root_page_id = index.root_page_id;
-        self.catalog.save()?;
+        self.catalog.save_in_pool()?;
 
         Ok(row_id)
+    }
+
+    fn index_lookup_key(value: &Value, col_type: &DataType, op: &Operator) -> Option<i64> {
+        match op {
+            Operator::Eq => Self::column_index_key(value, col_type),
+            Operator::Gt | Operator::Lt => match col_type {
+                DataType::Int | DataType::Float | DataType::Boolean => {
+                    Self::column_index_key(value, col_type)
+                }
+                // Text secondary indexes use a non-order-preserving hash.
+                DataType::Text => None,
+            },
+        }
     }
 
     /// Select rows from a table.
@@ -1092,25 +1202,92 @@ impl DiskDatabase {
                 .collect::<Result<Vec<_>, _>>()?
         };
 
-        // Full table scan via heap
-        let heap = TableHeap::open(
-            self.buffer_pool.clone(),
-            meta.heap_first_page_id,
-            meta.heap_last_page_id,
-        );
-        let all_rows = heap.scan()?;
+        let mut used_index = false;
+        let mut indexed_rows: Option<Vec<Row>> = None;
 
-        let mut results: Vec<Row> = all_rows
-            .iter()
-            .filter(|(_, row)| {
-                if let Some(ref cond) = condition {
-                    Database::evaluate_where_static(row, &table_columns, cond)
-                } else {
-                    true
+        if let Some(WhereClause::Single(ref cond)) = condition {
+            if let Some(col_def) = table_columns.iter().find(|c| c.name == cond.column) {
+                if let Some(key) =
+                    Self::index_lookup_key(&cond.value, &col_def.data_type, &cond.operator)
+                {
+                    if let Some(idx) = self
+                        .secondary_indexes
+                        .values()
+                        .find(|i| i.table == table && i.column == cond.column)
+                    {
+                        let mut matched_row_ids: Vec<i64> = match cond.operator {
+                            Operator::Eq => idx.tree.search(key).unwrap_or_default(),
+                            Operator::Gt => idx
+                                .tree
+                                .range_gt(key)
+                                .into_iter()
+                                .flat_map(|(_, ids)| ids)
+                                .collect(),
+                            Operator::Lt => idx
+                                .tree
+                                .range_to(key)
+                                .into_iter()
+                                .flat_map(|(_, ids)| ids)
+                                .collect(),
+                        };
+                        matched_row_ids.sort_unstable();
+                        matched_row_ids.dedup();
+
+                        let primary_index =
+                            DiskBTree::new(self.buffer_pool.clone(), meta.index_root_page_id);
+                        let heap = TableHeap::open(
+                            self.buffer_pool.clone(),
+                            meta.heap_first_page_id,
+                            meta.heap_last_page_id,
+                        );
+
+                        let mut rows = Vec::with_capacity(matched_row_ids.len());
+                        for row_id in matched_row_ids {
+                            if let Some(record_id) = primary_index.search(row_id) {
+                                if let Some(row) = heap.get_row(record_id) {
+                                    // Verify predicate to guard against hash collisions on TEXT columns.
+                                    if Database::evaluate_where_static(
+                                        &row,
+                                        &table_columns,
+                                        condition.as_ref().unwrap(),
+                                    ) {
+                                        rows.push(
+                                            column_indices.iter().map(|&i| row[i].clone()).collect(),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        indexed_rows = Some(rows);
+                        used_index = true;
+                    }
                 }
-            })
-            .map(|(_, row)| column_indices.iter().map(|&i| row[i].clone()).collect())
-            .collect();
+            }
+        }
+
+        let mut results: Vec<Row> = if let Some(rows) = indexed_rows {
+            rows
+        } else {
+            // Full table scan via heap
+            let heap = TableHeap::open(
+                self.buffer_pool.clone(),
+                meta.heap_first_page_id,
+                meta.heap_last_page_id,
+            );
+            let all_rows = heap.scan()?;
+
+            all_rows
+                .iter()
+                .filter(|(_, row)| {
+                    if let Some(ref cond) = condition {
+                        Database::evaluate_where_static(row, &table_columns, cond)
+                    } else {
+                        true
+                    }
+                })
+                .map(|(_, row)| column_indices.iter().map(|&i| row[i].clone()).collect())
+                .collect()
+        };
 
         // ORDER BY
         if let Some((ref order_col, ascending)) = order_by {
@@ -1137,7 +1314,7 @@ impl DiskDatabase {
             results.truncate(n);
         }
 
-        Ok((results, false))
+        Ok((results, used_index))
     }
 
     /// Delete rows matching a condition.
@@ -1153,6 +1330,8 @@ impl DiskDatabase {
         // Scan to find matching rows
         let heap = TableHeap::open(self.buffer_pool.clone(), heap_first, heap_last);
         let all_rows = heap.scan()?;
+        let row_by_rid: HashMap<RecordId, &Row> =
+            all_rows.iter().map(|(rid, row)| (*rid, row)).collect();
 
         // Get the primary index to find row_id -> record_id mappings
         let mut index = DiskBTree::new(self.buffer_pool.clone(), index_root);
@@ -1161,8 +1340,7 @@ impl DiskDatabase {
         // Match rows against condition
         let mut keys_to_delete: Vec<(i64, RecordId)> = Vec::new();
         for (row_id, record_id) in &index_entries {
-            // Find this record_id in the scanned rows
-            if let Some((_, row)) = all_rows.iter().find(|(rid, _)| rid == record_id) {
+            if let Some(row) = row_by_rid.get(record_id) {
                 let should_delete = if let Some(ref cond) = condition {
                     Database::evaluate_where_static(row, &table_columns, cond)
                 } else {
@@ -1181,11 +1359,16 @@ impl DiskDatabase {
             index.delete(*row_id);
 
             for idx in self.secondary_indexes.values_mut() {
+                if idx.table != table {
+                    continue;
+                }
                 let col_idx = table_columns.iter().position(|c| c.name == idx.column);
                 if let Some(col_idx) = col_idx {
-                    if let Some((_, row)) = all_rows.iter().find(|(rid, _)| rid == record_id) {
+                    if let Some(row) = row_by_rid.get(record_id) {
                         if let Some(col_val) = row.get(col_idx) {
-                            let idx_key = Database::value_to_index_key(col_val);
+                            let idx_key =
+                                Self::column_index_key(col_val, &table_columns[col_idx].data_type)
+                                    .unwrap_or_else(|| Database::value_to_index_key(col_val));
                             if let Some(existing) = idx.tree.search(idx_key) {
                                 let row_ids: Vec<i64> =
                                     existing.iter().filter(|&&r| r != *row_id).cloned().collect();
@@ -1200,10 +1383,10 @@ impl DiskDatabase {
             }
         }
 
-        // Update catalog with potentially changed index root
+        // Update catalog with potentially changed index root (persisted on flush)
         let meta = self.catalog.get_table_mut(&table).unwrap();
         meta.index_root_page_id = index.root_page_id;
-        self.catalog.save()?;
+        self.catalog.save_in_pool()?;
 
         Ok(count)
     }
@@ -1235,6 +1418,8 @@ impl DiskDatabase {
         // Scan to find matching rows
         let heap = TableHeap::open(self.buffer_pool.clone(), heap_first, heap_last);
         let all_rows = heap.scan()?;
+        let row_by_rid: HashMap<RecordId, &Row> =
+            all_rows.iter().map(|(rid, row)| (*rid, row)).collect();
 
         let mut index = DiskBTree::new(self.buffer_pool.clone(), index_root);
         let index_entries = index.inorder();
@@ -1242,14 +1427,14 @@ impl DiskDatabase {
         // Find rows to update
         let mut rows_to_update: Vec<(i64, RecordId, Row)> = Vec::new();
         for (row_id, record_id) in &index_entries {
-            if let Some((_, row)) = all_rows.iter().find(|(rid, _)| rid == record_id) {
+            if let Some(row) = row_by_rid.get(record_id) {
                 let should_update = if let Some(ref cond) = condition {
                     Database::evaluate_where_static(row, &table_columns, cond)
                 } else {
                     true
                 };
                 if should_update {
-                    let mut new_row = row.clone();
+                    let mut new_row = (*row).clone();
                     new_row[col_idx] = value.clone();
                     rows_to_update.push((*row_id, *record_id, new_row));
                 }
@@ -1257,6 +1442,9 @@ impl DiskDatabase {
         }
 
         let count = rows_to_update.len();
+        let col_type = table_columns[col_idx].data_type.clone();
+        let new_key = Self::column_index_key(&value, &col_type)
+            .unwrap_or_else(|| Database::value_to_index_key(&value));
 
         let mut heap = TableHeap::open(self.buffer_pool.clone(), heap_first, heap_last);
         for (row_id, old_record_id, new_row) in &rows_to_update {
@@ -1265,10 +1453,11 @@ impl DiskDatabase {
             index.insert(*row_id, new_record_id);
 
             for idx in self.secondary_indexes.values_mut() {
-                if idx.column == column {
-                    if let Some((_, orig_row)) = all_rows.iter().find(|(rid, _)| rid == old_record_id) {
+                if idx.table == table && idx.column == column {
+                    if let Some(orig_row) = row_by_rid.get(old_record_id) {
                         if let Some(old_col_val) = orig_row.get(col_idx) {
-                            let old_key = Database::value_to_index_key(old_col_val);
+                            let old_key = Self::column_index_key(old_col_val, &col_type)
+                                .unwrap_or_else(|| Database::value_to_index_key(old_col_val));
                             if let Some(existing) = idx.tree.search(old_key) {
                                 let row_ids: Vec<i64> =
                                     existing.iter().filter(|&&r| r != *row_id).cloned().collect();
@@ -1279,10 +1468,11 @@ impl DiskDatabase {
                             }
                         }
                     }
-                    let new_key = Database::value_to_index_key(&value);
                     if let Some(existing) = idx.tree.search(new_key) {
                         let mut row_ids = existing;
-                        row_ids.push(*row_id);
+                        if !row_ids.contains(row_id) {
+                            row_ids.push(*row_id);
+                        }
                         idx.tree.insert(new_key, row_ids);
                     } else {
                         idx.tree.insert(new_key, vec![*row_id]);
@@ -1291,11 +1481,11 @@ impl DiskDatabase {
             }
         }
 
-        // Update catalog
+        // Update catalog in buffer pool (persisted on flush)
         let meta = self.catalog.get_table_mut(&table).unwrap();
         meta.heap_last_page_id = heap.last_page_id;
         meta.index_root_page_id = index.root_page_id;
-        self.catalog.save()?;
+        self.catalog.save_in_pool()?;
 
         Ok(count)
     }
@@ -1350,61 +1540,43 @@ impl DiskDatabase {
         }
     }
 
-    pub fn create_index(&mut self, table: String, index_name: String, column: String) -> Result<(), String> {
-        let meta = self.catalog.get_table(&table)
-            .ok_or_else(|| format!("Table not found: {}", table))?;
-
-        if self.secondary_indexes.contains_key(&index_name) {
+    pub fn create_index(
+        &mut self,
+        table: String,
+        index_name: String,
+        column: String,
+    ) -> Result<(), String> {
+        if self.secondary_indexes.contains_key(&index_name)
+            || self.catalog.get_index(&index_name).is_some()
+        {
             return Err(format!("Index '{}' already exists", index_name));
         }
 
-        let col_idx = meta.columns.iter().position(|c| c.name == column)
-            .ok_or_else(|| format!("Column '{}' not found in table", column))?;
+        let index = self.build_secondary_index(&table, &index_name, &column)?;
 
-        let heap = TableHeap::open(
-            self.buffer_pool.clone(),
-            meta.heap_first_page_id,
-            meta.heap_last_page_id,
-        );
-        let all_rows = heap.scan()?;
-        let primary_index = DiskBTree::new(self.buffer_pool.clone(), meta.index_root_page_id);
-        let entries = primary_index.inorder();
-
-            let mut index_tree = IndexBTree::new(BTREE_DEGREE);
-
-        for (row_id, _record_id) in &entries {
-            if let Some((_rid, row)) = all_rows.iter().find(|(rid, _)| rid == _record_id) {
-                if let Some(col_val) = row.get(col_idx) {
-                    let key = Database::value_to_index_key(col_val);
-                    if let Some(existing) = index_tree.search(key) {
-                        let mut row_ids = existing;
-                        row_ids.push(*row_id);
-                        index_tree.insert(key, row_ids);
-                    } else {
-                        index_tree.insert(key, vec![*row_id]);
-                    }
-                }
-            }
-        }
-
-        self.secondary_indexes.insert(
-            index_name.clone(),
-            Index {
-                name: index_name,
-                table: table.clone(),
-                column,
-                tree: index_tree,
-            },
-        );
+        self.catalog.add_index(IndexMeta {
+            name: index_name.clone(),
+            table,
+            column,
+        })?;
+        self.secondary_indexes.insert(index_name, index);
+        self.flush()?;
 
         Ok(())
     }
 
     pub fn drop_index(&mut self, index_name: String) -> Result<(), String> {
-        if self.secondary_indexes.remove(&index_name).is_none() {
+        if !self.secondary_indexes.contains_key(&index_name) {
             return Err(format!("Index '{}' not found", index_name));
         }
+        self.catalog.remove_index(&index_name)?;
+        self.secondary_indexes.remove(&index_name);
+        self.flush()?;
         Ok(())
+    }
+
+    pub fn list_indexes(&self) -> Vec<IndexMeta> {
+        self.catalog.indexes().to_vec()
     }
 
     pub fn get_index_for_column(&self, table: &str, column: &str) -> Option<(&str, &str)> {
@@ -1414,6 +1586,114 @@ impl DiskDatabase {
             }
         }
         None
+    }
+
+    /// Return `(index_name, column_name)` only when `DiskDatabase::select` will
+    /// actually use a secondary index for the given single predicate.
+    pub fn get_usable_index_for_condition(
+        &self,
+        table: &str,
+        cond: &Condition,
+    ) -> Option<(&str, &str)> {
+        let meta = self.catalog.get_table(table)?;
+        let col_def = meta.columns.iter().find(|c| c.name == cond.column)?;
+        Self::index_lookup_key(&cond.value, &col_def.data_type, &cond.operator)?;
+        self.get_index_for_column(table, &cond.column)
+    }
+
+    pub fn max_btree_depth(&self) -> usize {
+        self.table_names()
+            .iter()
+            .filter_map(|t| self.catalog.get_table(t))
+            .map(|meta| DiskBTree::new(self.buffer_pool.clone(), meta.index_root_page_id).depth())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Generate SQL statements (`CREATE TABLE`, `INSERT`, `CREATE INDEX`) that recreate
+    /// all tables (or a specific table if `table_filter` is `Some`).
+    pub fn dump_sql(&self, table_filter: Option<&str>) -> Result<String, String> {
+        let tables: Vec<String> = match table_filter {
+            Some(name) => {
+                if self.catalog.get_table(name).is_none() {
+                    return Err(format!("Table not found: {}", name));
+                }
+                vec![name.to_string()]
+            }
+            None => self.table_names(),
+        };
+
+        let mut out = String::new();
+        for (idx, table_name) in tables.iter().enumerate() {
+            if idx > 0 {
+                out.push('\n');
+            }
+            let meta = self
+                .catalog
+                .get_table(table_name)
+                .ok_or_else(|| format!("Table not found: {}", table_name))?;
+
+            let cols_sql: Vec<String> = meta
+                .columns
+                .iter()
+                .map(|c| {
+                    let dt = match c.data_type {
+                        DataType::Int => "INT",
+                        DataType::Text => "TEXT",
+                        DataType::Float => "FLOAT",
+                        DataType::Boolean => "BOOLEAN",
+                    };
+                    format!("{} {}", c.name, dt)
+                })
+                .collect();
+            out.push_str(&format!(
+                "CREATE TABLE {} ({});\n",
+                table_name,
+                cols_sql.join(", ")
+            ));
+
+            let primary_index = DiskBTree::new(self.buffer_pool.clone(), meta.index_root_page_id);
+            let heap = TableHeap::open(
+                self.buffer_pool.clone(),
+                meta.heap_first_page_id,
+                meta.heap_last_page_id,
+            );
+            for (_row_id, record_id) in primary_index.inorder() {
+                if let Some(row) = heap.get_row(record_id) {
+                    let vals_sql: Vec<String> = row.iter().map(Self::format_sql_value).collect();
+                    out.push_str(&format!(
+                        "INSERT INTO {} VALUES ({});\n",
+                        table_name,
+                        vals_sql.join(", ")
+                    ));
+                }
+            }
+
+            for idx_meta in self.catalog.indexes() {
+                if idx_meta.table == *table_name {
+                    out.push_str(&format!(
+                        "CREATE INDEX {} ON {} ({});\n",
+                        idx_meta.name, idx_meta.table, idx_meta.column
+                    ));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn format_sql_value(v: &Value) -> String {
+        match v {
+            Value::Integer(n) => n.to_string(),
+            Value::Float(f) => {
+                if f.fract() == 0.0 {
+                    format!("{:.1}", f)
+                } else {
+                    f.to_string()
+                }
+            }
+            Value::Boolean(b) => b.to_string(),
+            Value::Text(s) => format!("'{}'", s.replace('\'', "''")),
+        }
     }
 }
 
@@ -2993,7 +3273,7 @@ mod disk_db_tests {
         )
         .unwrap();
 
-        let (rows, _) = db
+        let (rows, used_index) = db
             .select(
                 "users".to_string(),
                 vec!["*".to_string()],
@@ -3006,6 +3286,447 @@ mod disk_db_tests {
                 None,
             )
             .unwrap();
+        assert!(used_index);
         assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn test_diskdb_secondary_index_persists_across_restart() {
+        let temp_file = NamedTempFile::new().unwrap();
+        let path = temp_file.path().to_str().unwrap().to_string();
+
+        {
+            let mut db = DiskDatabase::new(&path).unwrap();
+            db.create_table(
+                "users".to_string(),
+                vec![
+                    ColumnDef {
+                        name: "id".to_string(),
+                        data_type: DataType::Int,
+                    },
+                    ColumnDef {
+                        name: "name".to_string(),
+                        data_type: DataType::Text,
+                    },
+                    ColumnDef {
+                        name: "age".to_string(),
+                        data_type: DataType::Int,
+                    },
+                ],
+            )
+            .unwrap();
+            db.insert(
+                "users".to_string(),
+                vec![
+                    Value::Integer(1),
+                    Value::Text("alice".to_string()),
+                    Value::Integer(30),
+                ],
+            )
+            .unwrap();
+            db.insert(
+                "users".to_string(),
+                vec![
+                    Value::Integer(2),
+                    Value::Text("bob".to_string()),
+                    Value::Integer(25),
+                ],
+            )
+            .unwrap();
+            db.create_index("users".to_string(), "idx_age".to_string(), "age".to_string())
+                .unwrap();
+            db.create_index(
+                "users".to_string(),
+                "idx_name".to_string(),
+                "name".to_string(),
+            )
+            .unwrap();
+            db.flush().unwrap();
+        }
+
+        // Reopen and verify indexes exist and serve queries, then mutate and reopen again.
+        {
+            let mut db = DiskDatabase::open(&path).unwrap();
+            assert_eq!(db.list_indexes().len(), 2);
+            assert_eq!(
+                db.get_index_for_column("users", "age"),
+                Some(("idx_age", "age"))
+            );
+            assert_eq!(
+                db.get_index_for_column("users", "name"),
+                Some(("idx_name", "name"))
+            );
+
+            let (rows, used_index) = db
+                .select(
+                    "users".to_string(),
+                    vec!["*".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "age".to_string(),
+                        operator: Operator::Eq,
+                        value: Value::Integer(30),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(used_index);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0][1], Value::Text("alice".to_string()));
+
+            // Insert, update, delete after reopen while indexes are loaded
+            db.insert(
+                "users".to_string(),
+                vec![
+                    Value::Integer(3),
+                    Value::Text("carol".to_string()),
+                    Value::Integer(30),
+                ],
+            )
+            .unwrap();
+            db.update(
+                "users".to_string(),
+                "age".to_string(),
+                Value::Integer(31),
+                Some(WhereClause::Single(Condition {
+                    column: "name".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Text("alice".to_string()),
+                })),
+            )
+            .unwrap();
+            db.delete(
+                "users".to_string(),
+                Some(WhereClause::Single(Condition {
+                    column: "name".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Text("bob".to_string()),
+                })),
+            )
+            .unwrap();
+            db.flush().unwrap();
+        }
+
+        // Reopen a third time and verify index consistency after insert/update/delete
+        {
+            let mut db = DiskDatabase::open(&path).unwrap();
+            let (rows_30, used_idx) = db
+                .select(
+                    "users".to_string(),
+                    vec!["name".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "age".to_string(),
+                        operator: Operator::Eq,
+                        value: Value::Integer(30),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(used_idx);
+            assert_eq!(rows_30, vec![vec![Value::Text("carol".to_string())]]);
+
+            let (rows_31, used_idx) = db
+                .select(
+                    "users".to_string(),
+                    vec!["name".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "age".to_string(),
+                        operator: Operator::Eq,
+                        value: Value::Integer(31),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(used_idx);
+            assert_eq!(rows_31, vec![vec![Value::Text("alice".to_string())]]);
+
+            let (rows_bob, used_idx) = db
+                .select(
+                    "users".to_string(),
+                    vec!["*".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "name".to_string(),
+                        operator: Operator::Eq,
+                        value: Value::Text("bob".to_string()),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(used_idx);
+            assert!(rows_bob.is_empty());
+
+            // Drop one index and verify it stays dropped across restart
+            db.drop_index("idx_age".to_string()).unwrap();
+            db.flush().unwrap();
+        }
+
+        {
+            let db = DiskDatabase::open(&path).unwrap();
+            assert_eq!(db.list_indexes().len(), 1);
+            assert!(db.get_index_for_column("users", "age").is_none());
+            let (rows, used_idx) = db
+                .select(
+                    "users".to_string(),
+                    vec!["*".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "age".to_string(),
+                        operator: Operator::Gt,
+                        value: Value::Integer(20),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(!used_idx);
+            assert_eq!(rows.len(), 2);
+        }
+    }
+
+    #[test]
+    fn test_diskdb_secondary_index_isolated_across_tables_and_drop_table() {
+        let temp_file = NamedTempFile::new().unwrap();
+        let path = temp_file.path().to_str().unwrap().to_string();
+
+        {
+            let mut db = DiskDatabase::new(&path).unwrap();
+            let cols = vec![
+                ColumnDef {
+                    name: "id".to_string(),
+                    data_type: DataType::Int,
+                },
+                ColumnDef {
+                    name: "age".to_string(),
+                    data_type: DataType::Int,
+                },
+            ];
+            db.create_table("t1".to_string(), cols.clone()).unwrap();
+            db.create_table("t2".to_string(), cols).unwrap();
+
+            db.create_index("t1".to_string(), "idx_t1_age".to_string(), "age".to_string())
+                .unwrap();
+
+            db.insert("t1".to_string(), vec![Value::Integer(1), Value::Integer(40)])
+                .unwrap();
+            // Same column name in t2 must not pollute t1's secondary index
+            db.insert("t2".to_string(), vec![Value::Integer(1), Value::Integer(40)])
+                .unwrap();
+            db.update(
+                "t2".to_string(),
+                "age".to_string(),
+                Value::Integer(99),
+                None,
+            )
+            .unwrap();
+            db.delete("t2".to_string(), None).unwrap();
+
+            let (rows, used_idx) = db
+                .select(
+                    "t1".to_string(),
+                    vec!["*".to_string()],
+                    Some(WhereClause::Single(Condition {
+                        column: "age".to_string(),
+                        operator: Operator::Eq,
+                        value: Value::Integer(40),
+                    })),
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert!(used_idx);
+            assert_eq!(rows.len(), 1);
+
+            db.drop_table("t1".to_string()).unwrap();
+            assert!(db.list_indexes().is_empty());
+            db.flush().unwrap();
+        }
+
+        let db = DiskDatabase::open(&path).unwrap();
+        assert!(db.list_indexes().is_empty());
+        assert_eq!(db.table_names(), vec!["t2".to_string()]);
+    }
+
+    #[test]
+    fn test_diskdb_index_range_scan_int_and_float() {
+        let temp_file = NamedTempFile::new().unwrap();
+        let path = temp_file.path().to_str().unwrap();
+        let mut db = DiskDatabase::new(path).unwrap();
+
+        db.create_table(
+            "metrics".to_string(),
+            vec![
+                ColumnDef {
+                    name: "id".to_string(),
+                    data_type: DataType::Int,
+                },
+                ColumnDef {
+                    name: "score".to_string(),
+                    data_type: DataType::Float,
+                },
+            ],
+        )
+        .unwrap();
+        db.create_index(
+            "metrics".to_string(),
+            "idx_score".to_string(),
+            "score".to_string(),
+        )
+        .unwrap();
+
+        db.insert(
+            "metrics".to_string(),
+            vec![Value::Integer(1), Value::Float(-2.5)],
+        )
+        .unwrap();
+        db.insert(
+            "metrics".to_string(),
+            vec![Value::Integer(2), Value::Float(-0.0)],
+        )
+        .unwrap();
+        db.insert(
+            "metrics".to_string(),
+            vec![Value::Integer(3), Value::Integer(5)],
+        )
+        .unwrap();
+
+        let (gt_rows, used_gt) = db
+            .select(
+                "metrics".to_string(),
+                vec!["id".to_string()],
+                Some(WhereClause::Single(Condition {
+                    column: "score".to_string(),
+                    operator: Operator::Gt,
+                    value: Value::Float(0.0),
+                })),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_gt);
+        assert_eq!(gt_rows, vec![vec![Value::Integer(3)]]);
+
+        let (eq_zero, used_eq) = db
+            .select(
+                "metrics".to_string(),
+                vec!["id".to_string()],
+                Some(WhereClause::Single(Condition {
+                    column: "score".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Float(0.0),
+                })),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_eq);
+        assert_eq!(eq_zero, vec![vec![Value::Integer(2)]]);
+
+        let (eq_five, used_five) = db
+            .select(
+                "metrics".to_string(),
+                vec!["id".to_string()],
+                Some(WhereClause::Single(Condition {
+                    column: "score".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Float(5.0),
+                })),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_five);
+        assert_eq!(eq_five, vec![vec![Value::Integer(3)]]);
+    }
+
+    #[test]
+    fn test_diskdb_dump_sql_roundtrip() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path1 = dir.path().join("src.db");
+        let path2 = dir.path().join("dst.db");
+
+        let dump = {
+            let mut db = DiskDatabase::new(path1.to_str().unwrap()).unwrap();
+            db.create_table(
+                "users".to_string(),
+                vec![
+                    ColumnDef {
+                        name: "id".to_string(),
+                        data_type: DataType::Int,
+                    },
+                    ColumnDef {
+                        name: "name".to_string(),
+                        data_type: DataType::Text,
+                    },
+                    ColumnDef {
+                        name: "score".to_string(),
+                        data_type: DataType::Float,
+                    },
+                    ColumnDef {
+                        name: "active".to_string(),
+                        data_type: DataType::Boolean,
+                    },
+                ],
+            )
+            .unwrap();
+            db.insert(
+                "users".to_string(),
+                vec![
+                    Value::Integer(1),
+                    Value::Text("O'Brien".to_string()),
+                    Value::Float(95.0),
+                    Value::Boolean(true),
+                ],
+            )
+            .unwrap();
+            db.create_index("users".to_string(), "idx_name".to_string(), "name".to_string())
+                .unwrap();
+            db.dump_sql(None).unwrap()
+        };
+
+        assert!(dump.contains("CREATE TABLE users"));
+        assert!(dump.contains("O''Brien"));
+        assert!(dump.contains("95.0"));
+        assert!(dump.contains("CREATE INDEX idx_name ON users (name);"));
+
+        let mut db2 = DiskDatabase::new(path2.to_str().unwrap()).unwrap();
+        for line in dump.lines() {
+            let tokens = crate::lexer::tokenize(line);
+            match crate::parser::parse(tokens).unwrap() {
+                crate::parser::Statement::CreateTable { table, columns } => {
+                    db2.create_table(table, columns).unwrap();
+                }
+                crate::parser::Statement::Insert { table, values } => {
+                    db2.insert(table, values).unwrap();
+                }
+                crate::parser::Statement::CreateIndex {
+                    index_name,
+                    table,
+                    column,
+                } => {
+                    db2.create_index(table, index_name, column).unwrap();
+                }
+                other => panic!("Unexpected statement in dump: {:?}", other),
+            }
+        }
+        db2.flush().unwrap();
+
+        let (rows, used_idx) = db2
+            .select(
+                "users".to_string(),
+                vec!["*".to_string()],
+                Some(WhereClause::Single(Condition {
+                    column: "name".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Text("O'Brien".to_string()),
+                })),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_idx);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1], Value::Text("O'Brien".to_string()));
     }
 }

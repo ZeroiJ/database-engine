@@ -6,7 +6,7 @@ use std::path::Path;
 pub const PAGE_SIZE: usize = 4096;
 pub type PageId = u32;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RecordId {
     pub page_id: PageId,
     pub slot_id: u16,

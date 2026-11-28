@@ -42,8 +42,8 @@ pub fn plan(db: &Database, stmt: &Statement) -> Option<QueryPlan> {
             };
             let cond_str = format!("{} {} {}", cond.column, op_str, value_str(&cond.value));
 
-            // Check for matching index
-            if let Some((idx_name, _)) = db.get_index_for_column(&table, &cond.column) {
+            // Check for a usable matching index (must match DiskDatabase::select eligibility)
+            if let Some((idx_name, _)) = db.get_usable_index_for_condition(&table, cond) {
                 // Estimate: range scans return ~50% of rows (pessimistic), equality returns ~1 row
                 let est = match cond.operator {
                     Operator::Gt | Operator::Lt => total_rows / 2,
@@ -134,11 +134,6 @@ fn value_str(v: &crate::parser::Value) -> String {
 }
 
 pub fn format_plan(plan: &QueryPlan) -> String {
-    let mut output = String::new();
-    output.push_str("┌─────────────────────────────────────────┐\n");
-    output.push_str("│  Query Plan                             │\n");
-    output.push_str("├─────────────────────────────────────────┤\n");
-
     let operation = match &plan.scan_type {
         ScanType::FullScan => "FULL_SCAN".to_string(),
         ScanType::IndexScan {
@@ -154,41 +149,36 @@ pub fn format_plan(plan: &QueryPlan) -> String {
             format!("INDEX_RANGE_SCAN ({})", index_name)
         }
     };
-    output.push_str(&format!(
-        "│  {:<36} │\n",
-        format!("Operation  : {}", operation)
-    ));
-    output.push_str(&format!(
-        "│  {:<36} │\n",
-        format!("Table      : {}", plan.table)
-    ));
 
+    let mut lines = vec![
+        format!("Operation  : {}", operation),
+        format!("Table      : {}", plan.table),
+    ];
     if let Some(condition) = &plan.condition {
-        output.push_str(&format!(
-            "│  {:<36} │\n",
-            format!("Condition  : {}", condition)
-        ));
+        lines.push(format!("Condition  : {}", condition));
     }
-
     if let Some(order_by) = &plan.order_by {
-        output.push_str(&format!(
-            "│  {:<36} │\n",
-            format!("Order By   : {}", order_by)
-        ));
+        lines.push(format!("Order By   : {}", order_by));
     }
-
     if let Some(limit) = &plan.limit {
-        output.push_str(&format!("│  {:<36} │\n", format!("Limit      : {}", limit)));
+        lines.push(format!("Limit      : {}", limit));
     }
-
-    output.push_str(&format!(
-        "│  {:<36} │\n",
-        format!(
-            "Est. rows  : ~{} of {}",
-            plan.estimated_rows, plan.total_rows
-        )
+    lines.push(format!(
+        "Est. rows  : ~{} of {}",
+        plan.estimated_rows, plan.total_rows
     ));
-    output.push_str("└─────────────────────────────────────────┘\n");
+
+    let width = lines.iter().map(|l| l.len()).max().unwrap_or(20).max(36);
+    let border = "─".repeat(width + 4);
+
+    let mut output = String::new();
+    output.push_str(&format!("┌{}┐\n", border));
+    output.push_str(&format!("│  {:<width$}  │\n", "Query Plan", width = width));
+    output.push_str(&format!("├{}┤\n", border));
+    for line in &lines {
+        output.push_str(&format!("│  {:<width$}  │\n", line, width = width));
+    }
+    output.push_str(&format!("└{}┘\n", border));
 
     output
 }
@@ -196,6 +186,7 @@ pub fn format_plan(plan: &QueryPlan) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::{ColumnDef, Condition, DataType, Value};
     use tempfile::NamedTempFile;
 
     #[test]
@@ -223,5 +214,183 @@ mod tests {
         };
         let result = plan(&db, &stmt);
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_explain_matches_executor_scan_strategy() {
+        let temp_file = NamedTempFile::new().unwrap();
+        let path = temp_file.path().to_str().unwrap();
+        let mut db = Database::new(path).unwrap();
+        db.create_table(
+            "users".to_string(),
+            vec![
+                ColumnDef {
+                    name: "id".to_string(),
+                    data_type: DataType::Int,
+                },
+                ColumnDef {
+                    name: "name".to_string(),
+                    data_type: DataType::Text,
+                },
+            ],
+        )
+        .unwrap();
+        db.insert(
+            "users".to_string(),
+            vec![Value::Integer(1), Value::Text("alice".to_string())],
+        )
+        .unwrap();
+        db.insert(
+            "users".to_string(),
+            vec![Value::Integer(2), Value::Text("bob".to_string())],
+        )
+        .unwrap();
+        db.create_index("users".to_string(), "idx_id".to_string(), "id".to_string())
+            .unwrap();
+        db.create_index(
+            "users".to_string(),
+            "idx_name".to_string(),
+            "name".to_string(),
+        )
+        .unwrap();
+
+        // 1. Int equality -> IndexScan + executor uses index
+        let eq_cond = WhereClause::Single(Condition {
+            column: "id".to_string(),
+            operator: Operator::Eq,
+            value: Value::Integer(1),
+        });
+        let stmt_eq = Statement::Select {
+            table: "users".to_string(),
+            columns: vec!["*".to_string()],
+            condition: Some(eq_cond.clone()),
+            order_by: None,
+            limit: None,
+        };
+        let qp_eq = plan(&db, &stmt_eq).unwrap();
+        assert!(matches!(qp_eq.scan_type, ScanType::IndexScan { .. }));
+        let (rows, used_index) = db
+            .select("users".to_string(), vec!["*".to_string()], Some(eq_cond), None, None)
+            .unwrap();
+        assert!(used_index);
+        assert_eq!(rows.len(), 1);
+
+        // 2. Int range -> IndexRangeScan + executor uses index
+        let range_cond = WhereClause::Single(Condition {
+            column: "id".to_string(),
+            operator: Operator::Gt,
+            value: Value::Integer(1),
+        });
+        let stmt_range = Statement::Select {
+            table: "users".to_string(),
+            columns: vec!["*".to_string()],
+            condition: Some(range_cond.clone()),
+            order_by: None,
+            limit: None,
+        };
+        let qp_range = plan(&db, &stmt_range).unwrap();
+        assert!(matches!(
+            qp_range.scan_type,
+            ScanType::IndexRangeScan { .. }
+        ));
+        let (rows, used_index) = db
+            .select(
+                "users".to_string(),
+                vec!["*".to_string()],
+                Some(range_cond),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_index);
+        assert_eq!(rows.len(), 1);
+
+        // 3. Text equality -> IndexScan + executor uses index
+        let text_eq_cond = WhereClause::Single(Condition {
+            column: "name".to_string(),
+            operator: Operator::Eq,
+            value: Value::Text("alice".to_string()),
+        });
+        let stmt_text_eq = Statement::Select {
+            table: "users".to_string(),
+            columns: vec!["*".to_string()],
+            condition: Some(text_eq_cond.clone()),
+            order_by: None,
+            limit: None,
+        };
+        let qp_text_eq = plan(&db, &stmt_text_eq).unwrap();
+        assert!(matches!(qp_text_eq.scan_type, ScanType::IndexScan { .. }));
+        let (rows, used_index) = db
+            .select(
+                "users".to_string(),
+                vec!["*".to_string()],
+                Some(text_eq_cond),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(used_index);
+        assert_eq!(rows.len(), 1);
+
+        // 4. Text range -> FullScan (hash index cannot serve range) + executor uses full scan
+        let text_range_cond = WhereClause::Single(Condition {
+            column: "name".to_string(),
+            operator: Operator::Gt,
+            value: Value::Text("a".to_string()),
+        });
+        let stmt_text_range = Statement::Select {
+            table: "users".to_string(),
+            columns: vec!["*".to_string()],
+            condition: Some(text_range_cond.clone()),
+            order_by: None,
+            limit: None,
+        };
+        let qp_text_range = plan(&db, &stmt_text_range).unwrap();
+        assert!(matches!(qp_text_range.scan_type, ScanType::FullScan));
+        let (rows, used_index) = db
+            .select(
+                "users".to_string(),
+                vec!["*".to_string()],
+                Some(text_range_cond),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(!used_index);
+        assert_eq!(rows.len(), 2);
+
+        // 5. Compound AND -> FullScan + executor uses full scan
+        let and_cond = WhereClause::And(
+            Box::new(WhereClause::Single(Condition {
+                column: "id".to_string(),
+                operator: Operator::Eq,
+                value: Value::Integer(1),
+            })),
+            Box::new(WhereClause::Single(Condition {
+                column: "name".to_string(),
+                operator: Operator::Eq,
+                value: Value::Text("alice".to_string()),
+            })),
+        );
+        let stmt_and = Statement::Select {
+            table: "users".to_string(),
+            columns: vec!["*".to_string()],
+            condition: Some(and_cond.clone()),
+            order_by: None,
+            limit: None,
+        };
+        let qp_and = plan(&db, &stmt_and).unwrap();
+        assert!(matches!(qp_and.scan_type, ScanType::FullScan));
+        let (rows, used_index) = db
+            .select(
+                "users".to_string(),
+                vec!["*".to_string()],
+                Some(and_cond),
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(!used_index);
+        assert_eq!(rows.len(), 1);
     }
 }

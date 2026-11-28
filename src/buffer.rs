@@ -116,9 +116,10 @@ impl BufferPoolManager {
 
     pub fn flush_page(&mut self, page_id: PageId) -> Result<()> {
         if let Some(&idx) = self.page_table.get(&page_id) {
-            let page = &self.pool[idx];
+            let page = &mut self.pool[idx];
             if page.is_dirty {
                 self.disk_manager.write_page(page_id, &page.data)?;
+                page.is_dirty = false;
             }
         }
         Ok(())

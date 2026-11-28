@@ -4,6 +4,10 @@ use crate::parser::ColumnDef;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+const CATALOG_MAGIC: &[u8; 6] = b"RDBCAT";
+const CATALOG_VERSION: u16 = 2;
+const CATALOG_HEADER_LEN: usize = 8;
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct TableMeta {
     pub name: String,
@@ -14,21 +18,62 @@ pub struct TableMeta {
     pub next_row_id: i64,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct IndexMeta {
+    pub name: String,
+    pub table: String,
+    pub column: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct CatalogData {
+struct LegacyCatalogData {
     pub tables: Vec<TableMeta>,
 }
 
-fn encode_catalog(data: &CatalogData) -> [u8; PAGE_SIZE] {
-    let mut buffer = [0u8; PAGE_SIZE];
-    let serialized = bincode::serialize(data).expect("Failed to serialize catalog");
-    assert!(serialized.len() <= PAGE_SIZE, "Catalog exceeds page size");
-    buffer[..serialized.len()].copy_from_slice(&serialized);
-    buffer
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct CatalogData {
+    pub tables: Vec<TableMeta>,
+    pub indexes: Vec<IndexMeta>,
 }
 
-fn decode_catalog(buffer: &[u8; PAGE_SIZE]) -> CatalogData {
-    bincode::deserialize(buffer).unwrap_or_else(|_| CatalogData { tables: Vec::new() })
+fn encode_catalog(data: &CatalogData) -> Result<[u8; PAGE_SIZE], String> {
+    let serialized =
+        bincode::serialize(data).map_err(|e| format!("Failed to serialize catalog: {}", e))?;
+    let total_len = CATALOG_HEADER_LEN + serialized.len();
+    if total_len > PAGE_SIZE {
+        return Err(format!(
+            "Catalog data ({} bytes) exceeds page size ({} bytes)",
+            total_len, PAGE_SIZE
+        ));
+    }
+    let mut buffer = [0u8; PAGE_SIZE];
+    buffer[..6].copy_from_slice(CATALOG_MAGIC);
+    buffer[6..8].copy_from_slice(&CATALOG_VERSION.to_le_bytes());
+    buffer[CATALOG_HEADER_LEN..total_len].copy_from_slice(&serialized);
+    Ok(buffer)
+}
+
+fn decode_catalog(buffer: &[u8; PAGE_SIZE]) -> Result<CatalogData, String> {
+    if &buffer[..6] == CATALOG_MAGIC {
+        let version = u16::from_le_bytes([buffer[6], buffer[7]]);
+        if version != CATALOG_VERSION {
+            return Err(format!("Unsupported catalog version: {}", version));
+        }
+        return bincode::deserialize(&buffer[CATALOG_HEADER_LEN..])
+            .map_err(|e| format!("Corrupted v{} catalog on page 0: {}", version, e));
+    }
+
+    // Legacy v1 catalog format had no header and stored only `tables: Vec<TableMeta>`.
+    let legacy: LegacyCatalogData = bincode::deserialize(buffer).map_err(|e| {
+        format!(
+            "Invalid or corrupted database catalog on page 0 (is this a valid rustdb .db file?): {}",
+            e
+        )
+    })?;
+    Ok(CatalogData {
+        tables: legacy.tables,
+        indexes: Vec::new(),
+    })
 }
 
 pub struct Catalog {
@@ -41,8 +86,11 @@ impl Catalog {
     /// Create a new catalog for a fresh database.
     /// Allocates page 0, writes an empty catalog, and returns the Catalog.
     pub fn create(buffer_pool: Arc<Mutex<BufferPoolManager>>) -> Self {
-        let data = CatalogData { tables: Vec::new() };
-        let encoded = encode_catalog(&data);
+        let data = CatalogData {
+            tables: Vec::new(),
+            indexes: Vec::new(),
+        };
+        let encoded = encode_catalog(&data).expect("Empty catalog exceeds page size");
 
         {
             let mut bpm = buffer_pool.lock().unwrap();
@@ -69,9 +117,9 @@ impl Catalog {
                 .fetch_page(0)
                 .map_err(|e| format!("IO error reading catalog page: {}", e))?
                 .ok_or_else(|| "Buffer pool is full, cannot fetch catalog page".to_string())?;
-            let data = decode_catalog(&page.data);
+            let decoded = decode_catalog(&page.data);
             bpm.unpin_page(0, false);
-            data
+            decoded?
         };
 
         Ok(Catalog {
@@ -81,18 +129,9 @@ impl Catalog {
         })
     }
 
-    /// Serialize and write the catalog data to page 0.
-    pub fn save(&self) -> Result<(), String> {
-        let serialized = bincode::serialize(&self.data)
-            .map_err(|e| format!("Failed to serialize catalog: {}", e))?;
-        if serialized.len() > PAGE_SIZE {
-            return Err(format!(
-                "Catalog data ({} bytes) exceeds page size ({} bytes)",
-                serialized.len(),
-                PAGE_SIZE
-            ));
-        }
-        let encoded = encode_catalog(&self.data);
+    /// Update catalog data on page 0 inside the buffer pool without flushing immediately.
+    pub fn save_in_pool(&self) -> Result<(), String> {
+        let encoded = encode_catalog(&self.data)?;
 
         let mut bpm = self.buffer_pool.lock().unwrap();
         let page = bpm
@@ -101,9 +140,15 @@ impl Catalog {
             .ok_or_else(|| "Buffer pool is full, cannot fetch catalog page".to_string())?;
         page.data = encoded;
         bpm.unpin_page(self.catalog_page_id, true);
+        Ok(())
+    }
+
+    /// Serialize and write the catalog data to page 0, flushing immediately.
+    pub fn save(&self) -> Result<(), String> {
+        self.save_in_pool()?;
+        let mut bpm = self.buffer_pool.lock().unwrap();
         bpm.flush_page(self.catalog_page_id)
             .map_err(|e| format!("Failed to flush catalog page: {}", e))?;
-
         Ok(())
     }
 
@@ -127,6 +172,56 @@ impl Catalog {
         let removed = self.data.tables.remove(idx);
         self.save()?;
         Ok(removed)
+    }
+
+    /// Add a secondary index to the catalog. Returns error if an index with the same name exists.
+    pub fn add_index(&mut self, meta: IndexMeta) -> Result<(), String> {
+        if self.data.indexes.iter().any(|i| i.name == meta.name) {
+            return Err(format!("Index '{}' already exists", meta.name));
+        }
+        self.data.indexes.push(meta);
+        self.save()
+    }
+
+    /// Remove a secondary index from the catalog by name.
+    pub fn remove_index(&mut self, name: &str) -> Result<IndexMeta, String> {
+        let idx = self
+            .data
+            .indexes
+            .iter()
+            .position(|i| i.name == name)
+            .ok_or_else(|| format!("Index '{}' not found", name))?;
+        let removed = self.data.indexes.remove(idx);
+        self.save()?;
+        Ok(removed)
+    }
+
+    /// Remove all secondary indexes belonging to `table`.
+    pub fn remove_indexes_for_table(&mut self, table: &str) -> Result<Vec<IndexMeta>, String> {
+        let mut removed = Vec::new();
+        let mut kept = Vec::new();
+        for idx in self.data.indexes.drain(..) {
+            if idx.table == table {
+                removed.push(idx);
+            } else {
+                kept.push(idx);
+            }
+        }
+        self.data.indexes = kept;
+        if !removed.is_empty() {
+            self.save()?;
+        }
+        Ok(removed)
+    }
+
+    /// Return all persisted secondary index metadata.
+    pub fn indexes(&self) -> &[IndexMeta] {
+        &self.data.indexes
+    }
+
+    /// Find an index by name.
+    pub fn get_index(&self, name: &str) -> Option<&IndexMeta> {
+        self.data.indexes.iter().find(|i| i.name == name)
     }
 
     /// Find a table by name (immutable).
@@ -248,5 +343,101 @@ mod tests {
         let err = catalog.add_table(sample_table_meta("users")).unwrap_err();
         assert!(err.contains("already exists"));
         assert_eq!(catalog.table_count(), 1);
+    }
+
+    #[test]
+    fn test_catalog_index_persistence_and_removal() {
+        let (temp_file, bpm) = make_buffer_pool();
+
+        {
+            let mut catalog = Catalog::create(Arc::clone(&bpm));
+            catalog.add_table(sample_table_meta("users")).unwrap();
+            catalog
+                .add_index(IndexMeta {
+                    name: "idx_name".to_string(),
+                    table: "users".to_string(),
+                    column: "name".to_string(),
+                })
+                .unwrap();
+            assert_eq!(catalog.indexes().len(), 1);
+        }
+
+        let dm2 = DiskManager::new(temp_file.path()).unwrap();
+        let bpm2 = Arc::new(Mutex::new(BufferPoolManager::new(10, dm2)));
+        let mut catalog2 = Catalog::load(bpm2.clone()).unwrap();
+        assert_eq!(catalog2.indexes().len(), 1);
+        assert_eq!(catalog2.indexes()[0].name, "idx_name");
+        assert_eq!(catalog2.indexes()[0].table, "users");
+        assert_eq!(catalog2.indexes()[0].column, "name");
+
+        catalog2.remove_index("idx_name").unwrap();
+        assert!(catalog2.indexes().is_empty());
+
+        let dm3 = DiskManager::new(temp_file.path()).unwrap();
+        let bpm3 = Arc::new(Mutex::new(BufferPoolManager::new(10, dm3)));
+        let catalog3 = Catalog::load(bpm3).unwrap();
+        assert!(catalog3.indexes().is_empty());
+    }
+
+    #[test]
+    fn test_catalog_legacy_v1_migration() {
+        let (temp_file, bpm) = make_buffer_pool();
+
+        // Simulate a legacy v1 page 0 without magic header.
+        {
+            let legacy = LegacyCatalogData {
+                tables: vec![sample_table_meta("legacy_tbl")],
+            };
+            let serialized = bincode::serialize(&legacy).unwrap();
+            let mut raw = [0u8; PAGE_SIZE];
+            raw[..serialized.len()].copy_from_slice(&serialized);
+
+            let mut bpm_guard = bpm.lock().unwrap();
+            let page = bpm_guard.new_page().unwrap().unwrap();
+            assert_eq!(page.id, 0);
+            page.data = raw;
+            bpm_guard.unpin_page(0, true);
+            bpm_guard.flush_page(0).unwrap();
+        }
+
+        let dm2 = DiskManager::new(temp_file.path()).unwrap();
+        let bpm2 = Arc::new(Mutex::new(BufferPoolManager::new(10, dm2)));
+        let mut catalog = Catalog::load(bpm2).unwrap();
+        assert_eq!(catalog.table_count(), 1);
+        assert!(catalog.get_table("legacy_tbl").is_some());
+        assert!(catalog.indexes().is_empty());
+
+        // Saving upgrades page 0 to v2 format and persists new indexes.
+        catalog
+            .add_index(IndexMeta {
+                name: "idx_id".to_string(),
+                table: "legacy_tbl".to_string(),
+                column: "id".to_string(),
+            })
+            .unwrap();
+
+        let dm3 = DiskManager::new(temp_file.path()).unwrap();
+        let bpm3 = Arc::new(Mutex::new(BufferPoolManager::new(10, dm3)));
+        let catalog3 = Catalog::load(bpm3).unwrap();
+        assert_eq!(catalog3.table_count(), 1);
+        assert_eq!(catalog3.indexes().len(), 1);
+    }
+
+    #[test]
+    fn test_catalog_rejects_corrupt_data() {
+        let (temp_file, bpm) = make_buffer_pool();
+        {
+            let mut bpm_guard = bpm.lock().unwrap();
+            let page = bpm_guard.new_page().unwrap().unwrap();
+            let json_bytes = br#"{"tables":{}}"#;
+            page.data[..json_bytes.len()].copy_from_slice(json_bytes);
+            bpm_guard.unpin_page(0, true);
+            bpm_guard.flush_page(0).unwrap();
+        }
+
+        let dm2 = DiskManager::new(temp_file.path()).unwrap();
+        let bpm2 = Arc::new(Mutex::new(BufferPoolManager::new(10, dm2)));
+        let err = Catalog::load(bpm2).err().unwrap();
+        assert!(err.contains("catalog"));
     }
 }

@@ -411,6 +411,20 @@ impl DiskBTree {
         result
     }
 
+    /// Return the height (depth) of the B-Tree (1 for a single leaf root).
+    pub fn depth(&self) -> usize {
+        let mut depth = 1;
+        let mut current_id = self.root_page_id;
+        loop {
+            let node = self.get_node(current_id);
+            if node.is_leaf || node.children.is_empty() {
+                return depth;
+            }
+            depth += 1;
+            current_id = node.children[0];
+        }
+    }
+
     fn inorder_helper(&self, page_id: PageId, result: &mut Vec<(i64, RecordId)>) {
         let node = self.get_node(page_id);
         for i in 0..node.keys.len() {

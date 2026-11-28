@@ -95,8 +95,7 @@ pub fn read(path: &str) -> Result<Vec<WalEntry>, String> {
     let mut offset = 0;
 
     if buffer.len() >= 10 && &buffer[0..8] == WAL_MAGIC {
-        let version = u16::from_le_bytes([buffer[8], buffer[9]]);
-        eprintln!("WAL: detected format version {}", version);
+        let _version = u16::from_le_bytes([buffer[8], buffer[9]]);
         offset = 10;
     }
 
