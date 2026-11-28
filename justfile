@@ -3,11 +3,11 @@ install:
     cargo install --path .
 
 # Run REPL
-run db="rustdb.json":
+run db="rustdb.db":
     cargo run --bin rustdb -- {{db}}
 
 # Run server
-server db="rustdb.json" port="7878":
+server db="rustdb.db" port="7878":
     cargo run --bin rustdb-server -- {{db}} {{port}}
 
 # Run client
@@ -18,6 +18,10 @@ client host="localhost" port="7878":
 test:
     cargo test
 
-# Run bench
+# Run interactive end-to-end demo
+demo db="/tmp/rustdb_demo.db":
+    bash scripts/demo.sh {{db}}
+
+# Run YCSB benchmark
 bench:
-    cargo run --bin rustdb -- rustdb.json
+    cargo run --release --bin bench-ycsb

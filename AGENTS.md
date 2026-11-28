@@ -1,91 +1,68 @@
 # PROJECT KNOWLEDGE BASE
 
-**Generated:** 2026-04-09
-**Commit:** c0553cc
-**Branch:** main
+**Branch:** `main`
+**Package:** `database-engine` v0.4.1 (`Cargo.toml`, edition 2024)
 
 ## OVERVIEW
 
-SQL database engine built in Rust with B-Tree storage, WAL crash recovery, TCP server, and interactive REPL. Zero external database dependencies.
+Page-based SQL database engine in Rust with 4 KB paged heap storage, buffer pool, disk-backed primary B-Tree, persisted secondary index metadata, binary WAL crash recovery, TCP server, and interactive REPL.
 
 ## STRUCTURE
 ```
 .
-├── Cargo.toml        # Package config, edition 2024
-├── justfile          # Build commands (install, run, test, bench)
-├── src/
-│   ├── lib.rs        # Public exports, WAL replay
-│   ├── main.rs       # REPL entry point
-│   ├── lexer.rs      # SQL tokenizer
-│   ├── parser.rs     # Statement AST (776 lines)
-│   ├── storage.rs    # Database/Table CRUD (1562+ lines)
-│   ├── btree.rs      # B-Tree impl (615 lines)
-│   ├── wal.rs        # Write-Ahead Log
-│   ├── server.rs     # TCP server
-│   ├── planner.rs    # Query planner (EXPLAIN)
-│   ├── client.rs     # CLI client
-│   └── server_bin.rs # Server binary
+├── Cargo.toml               # Package config, edition 2024, binaries
+├── justfile                 # Build/run/test/demo/bench recipes
+├── scripts/demo.sh          # Guided CLI + REPL human demo
+├── tests/cli_integration.rs # End-to-end CLI, REPL, export/import, WAL tests
+└── src/
+    ├── lib.rs               # Public exports, wal_path, replay_wal
+    ├── main.rs              # `rustdb` CLI & REPL (uses DiskDatabase)
+    ├── lexer.rs             # SQL tokenizer
+    ├── parser.rs            # Statement AST & parser
+    ├── storage.rs           # DiskDatabase (main engine) + legacy in-memory Database
+    ├── catalog.rs           # Page 0 metadata (RDBCAT v2, tables + IndexMeta)
+    ├── disk.rs              # 4 KB page DiskManager, RecordId
+    ├── buffer.rs            # BufferPoolManager (1024 frames default)
+    ├── table_heap.rs        # Linked TablePage heap manager
+    ├── table_page.rs        # 4 KB TablePage row serialization
+    ├── disk_btree.rs        # Disk-backed B-Tree (row_id -> RecordId)
+    ├── btree.rs             # In-memory B-Tree (t=32, secondary indexes & Database)
+    ├── wal.rs               # Binary WAL (RUSTDBWL v1)
+    ├── planner.rs           # EXPLAIN query planner (aligned with DiskDatabase::select)
+    ├── server.rs            # Multi-client TCP server (uses DiskDatabase)
+    ├── server_bin.rs        # `rustdb-server` binary
+    └── client.rs            # `rustdb-client` binary (rustyline)
 ```
 
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| SQL parsing | `src/parser.rs` | Statement enum, WhereClause, Value types |
-| B-Tree storage | `src/btree.rs` | Node splitting, merging, sibling borrowing |
-| CRUD ops | `src/storage.rs` | Database, Table, Index structs |
-| WAL recovery | `src/wal.rs` + `src/lib.rs::replay_wal` | Crash-safe transactions |
-| Server/Client | `src/server.rs`, `src/client.rs` | TCP multi-client |
-
-## CODE MAP
-| Symbol | Type | Location | Role |
-|--------|------|----------|------|
-| `Statement` | Enum | parser.rs:5 | SQL AST variants |
-| `BTree` | Struct | btree.rs:14 | Row storage |
-| `Database` | Struct | storage.rs:28 | Table container |
-| `WalEntry` | Enum | wal.rs | Transaction log variants |
-| `Database::select` | Method | storage.rs:254 | Query execution with index optimization |
+| SQL lexing/parsing | `src/lexer.rs`, `src/parser.rs` | `Statement`, `WhereClause`, `Value`, `DataType`, `Operator` |
+| Disk engine CRUD & indexes | `src/storage.rs` (`DiskDatabase`) | Page 0 catalog + `TableHeap` + `DiskBTree` + `secondary_indexes` |
+| Page 0 catalog | `src/catalog.rs` | `RDBCAT` v2 format + v1 migration (`IndexMeta` persisted) |
+| WAL & crash recovery | `src/wal.rs` + `src/lib.rs::replay_wal` | Single-pass chronological replay after last `Checkpoint` |
+| Query plan (`EXPLAIN`) | `src/planner.rs` | Matches `DiskDatabase::get_usable_index_for_condition` |
+| CLI / REPL / Server | `src/main.rs`, `src/server.rs` | `.tables`, `.schema`, `.indexes`, `.stats`, `.dump`, `.export` |
 
 ## CONVENTIONS
 
-- **Edition**: Rust 2024 (unstable/forthcoming)
-- **Binary names**: rustdb, rustdb-server, rustdb-client in Cargo.toml
-- **Test framework**: Inline `#[cfg(test)]` in storage.rs (tempfile for temp files)
-- **Error handling**: `Result<T, String>` with format! error messages
-- **No explicit style config**: No rustfmt.toml, .editorconfig found
-
-## ANTI-PATTERNS (THIS PROJECT)
-
-- No CI/CD pipeline (no .github/workflows)
-- No rustfmt.toml - formatting not enforced
-- No test config files (tests inline in modules)
-
-## UNIQUE STYLES
-
-- Text column indexing via hash-to-i64 mapping (storage.rs:72-78)
-- B-Tree degree = 2 (minimum), stored in nodes vector (btree.rs)
-- JSON persistence for database files
-- Index stored as HashMap<i64, Vec<i64>> (not B-Tree)
-
-## COMMANDS
-```bash
-# Build
-cargo build
-
-# Run REPL
-cargo run --bin rustdb -- mydb.json
-
-# Run TCP server
-cargo run --bin rustdb-server -- mydb.json 7878
-
-# Run tests
-cargo test
-
-# Benchmark
-cargo run --bin rustdb -- rustdb.json
-```
+- **Edition**: Rust 2024 (`Cargo.toml`)
+- **Primary binaries**: `rustdb`, `rustdb-server`, `rustdb-client` (plus `rustdb-hammer`, `bench-1m`, `bench-ycsb`, `bench-sqlite`)
+- **Active engine**: `main.rs`, `server.rs`, and `planner.rs` all bind `DiskDatabase as Database`. Do not confuse `DiskDatabase` with the legacy in-memory `Database` struct in `src/storage.rs`.
+- **Error handling**: `Result<T, String>` with contextual error strings.
 
 ## NOTES
 
-- Edition 2024 in Cargo.toml is unusual (not yet stable as of 2026 knowledge cutoff)
-- B-Tree stored as in-memory vector, serialized to JSON on save
-- WAL replay order: CreateTable first, then DML operations
+- Secondary index metadata (`IndexMeta`) is persisted in Page 0 (`CatalogData.indexes`) and rebuilt into `BTree<Vec<i64>>` (`t = 32`) on `DiskDatabase::open()`.
+- `DiskDatabase::select()` uses secondary indexes for single-predicate `=` (all types) and `>` / `<` (`INT`, `FLOAT`, `BOOLEAN`). `TEXT` indexes use SipHash (`DefaultHasher`) and fall back to full scan for range queries.
+- `replay_wal()` skips entries at or before the last `WalEntry::Checkpoint` and replays all remaining entries in chronological order (including on pre-existing tables).
+
+## COMMANDS
+```bash
+cargo build
+cargo test
+cargo run --bin rustdb -- --help
+cargo run --bin rustdb -- mydb.db
+cargo run --bin rustdb-server -- mydb.db 7878
+bash scripts/demo.sh
+```
