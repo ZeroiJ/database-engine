@@ -37,6 +37,8 @@ pub enum Token {
     Float(f64),
     Boolean(bool),
     String(String),
+    UnsupportedOp(String),
+    Unknown(String),
     Eof,
 }
 
@@ -50,6 +52,35 @@ pub fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
 
+        if c == '-' {
+            chars.next();
+            match chars.peek() {
+                Some('-') => {
+                    // SQL line comment: skip through end of line
+                    while let Some(&ch) = chars.peek() {
+                        chars.next();
+                        if ch == '\n' {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                Some(&next) if next.is_ascii_digit() => {
+                    let (num, is_float) = parse_number(&mut chars);
+                    if is_float {
+                        tokens.push(Token::Float(-num));
+                    } else {
+                        tokens.push(Token::Number(-(num as i64)));
+                    }
+                    continue;
+                }
+                _ => {
+                    tokens.push(Token::Unknown("-".to_string()));
+                    continue;
+                }
+            }
+        }
+
         if c.is_ascii_digit() {
             let (num, is_float) = parse_number(&mut chars);
             if is_float {
@@ -61,8 +92,10 @@ pub fn tokenize(input: &str) -> Vec<Token> {
         }
 
         if c == '\'' {
-            let s = parse_string(&mut chars);
-            tokens.push(Token::String(s));
+            match parse_string(&mut chars) {
+                Ok(s) => tokens.push(Token::String(s)),
+                Err(msg) => tokens.push(Token::Unknown(msg)),
+            }
             continue;
         }
 
@@ -101,21 +134,68 @@ pub fn tokenize(input: &str) -> Vec<Token> {
             continue;
         }
 
-        let tok = match c {
-            '*' => Token::Star,
-            ',' => Token::Comma,
-            '(' => Token::LParen,
-            ')' => Token::RParen,
-            '=' => Token::Equals,
-            '>' => Token::GreaterThan,
-            '<' => Token::LessThan,
-            _ => {
+        match c {
+            '*' => {
                 chars.next();
-                continue;
+                tokens.push(Token::Star);
             }
-        };
-        chars.next();
-        tokens.push(tok);
+            ',' => {
+                chars.next();
+                tokens.push(Token::Comma);
+            }
+            '(' => {
+                chars.next();
+                tokens.push(Token::LParen);
+            }
+            ')' => {
+                chars.next();
+                tokens.push(Token::RParen);
+            }
+            ';' => {
+                // Allow trailing semicolons as harmless statement terminators.
+                chars.next();
+            }
+            '=' => {
+                chars.next();
+                tokens.push(Token::Equals);
+            }
+            '>' => {
+                chars.next();
+                if chars.peek() == Some(&'=') {
+                    chars.next();
+                    tokens.push(Token::UnsupportedOp(">=".to_string()));
+                } else {
+                    tokens.push(Token::GreaterThan);
+                }
+            }
+            '<' => {
+                chars.next();
+                match chars.peek() {
+                    Some(&'=') => {
+                        chars.next();
+                        tokens.push(Token::UnsupportedOp("<=".to_string()));
+                    }
+                    Some(&'>') => {
+                        chars.next();
+                        tokens.push(Token::UnsupportedOp("<>".to_string()));
+                    }
+                    _ => tokens.push(Token::LessThan),
+                }
+            }
+            '!' => {
+                chars.next();
+                if chars.peek() == Some(&'=') {
+                    chars.next();
+                    tokens.push(Token::UnsupportedOp("!=".to_string()));
+                } else {
+                    tokens.push(Token::Unknown("!".to_string()));
+                }
+            }
+            other => {
+                chars.next();
+                tokens.push(Token::Unknown(other.to_string()));
+            }
+        }
     }
 
     tokens.push(Token::Eof);
@@ -152,18 +232,23 @@ fn parse_number(chars: &mut Peekable<Chars>) -> (f64, bool) {
     (num, has_dot)
 }
 
-fn parse_string(chars: &mut Peekable<Chars>) -> String {
+fn parse_string(chars: &mut Peekable<Chars>) -> Result<String, String> {
     chars.next();
     let mut s = String::new();
     while let Some(&c) = chars.peek() {
         if c == '\'' {
             chars.next();
-            break;
+            if chars.peek() == Some(&'\'') {
+                chars.next();
+                s.push('\'');
+                continue;
+            }
+            return Ok(s);
         }
         s.push(c);
         chars.next();
     }
-    s
+    Err("unterminated string literal (missing closing ')".to_string())
 }
 
 fn parse_ident(chars: &mut Peekable<Chars>) -> String {
@@ -230,6 +315,37 @@ mod tests {
                 Token::Ident("name".to_string()),
                 Token::Equals,
                 Token::String("alex".to_string()),
+                Token::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_negative_numbers_comments_and_unsupported_ops() {
+        let tokens = tokenize("SELECT * FROM t WHERE x = -42; -- ignore me");
+        assert_eq!(
+            tokens,
+            vec![
+                Token::Select,
+                Token::Star,
+                Token::From,
+                Token::Ident("t".to_string()),
+                Token::Where,
+                Token::Ident("x".to_string()),
+                Token::Equals,
+                Token::Number(-42),
+                Token::Eof,
+            ]
+        );
+
+        let ops = tokenize("!= >= <= <>");
+        assert_eq!(
+            ops,
+            vec![
+                Token::UnsupportedOp("!=".to_string()),
+                Token::UnsupportedOp(">=".to_string()),
+                Token::UnsupportedOp("<=".to_string()),
+                Token::UnsupportedOp("<>".to_string()),
                 Token::Eof,
             ]
         );

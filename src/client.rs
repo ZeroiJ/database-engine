@@ -12,10 +12,39 @@ fn history_path() -> PathBuf {
     PathBuf::from(home).join(".rustdb_history")
 }
 
+fn print_help() {
+    println!("rustdb-client — Connect to a running rustdb TCP server");
+    println!();
+    println!("USAGE:");
+    println!("  rustdb-client [HOST] [PORT]   (defaults: localhost 7878)");
+    println!("  rustdb-client --help          Show this help");
+    println!("  rustdb-client --version       Show version");
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    if let Some(arg1) = args.get(1) {
+        match arg1.as_str() {
+            "--help" | "-h" => {
+                print_help();
+                return;
+            }
+            "--version" | "-V" => {
+                println!("rustdb-client {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            _ => {}
+        }
+    }
     let host = args.get(1).map(|s| s.as_str()).unwrap_or("localhost");
-    let port = args.get(2).map(|s| s.as_str()).unwrap_or("7878");
+    let port_str = args.get(2).map(|s| s.as_str()).unwrap_or("7878");
+    let port: u16 = match port_str.parse() {
+        Ok(p) => p,
+        Err(_) => {
+            eprintln!("{}", format!("✗ Invalid port '{}': expected 1..65535", port_str).red());
+            std::process::exit(1);
+        }
+    };
 
     let addr = format!("{}:{}", host, port);
 

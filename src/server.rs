@@ -49,6 +49,8 @@ pub fn start(db_path: String, port: u16) {
                         count.to_string().yellow().bold(),
                         if count == 1 { "" } else { "s" }
                     );
+                } else {
+                    wal::clear(&wal_path).ok();
                 }
             }
             Err(e) => {
@@ -103,7 +105,9 @@ fn handle_client(
         format!("→ client connected: {} ({} active)", peer, active).cyan()
     );
 
-    stream.write_all(b"rustdb v0.3.0 ready\n").ok();
+    stream
+        .write_all(format!("rustdb v{} ready\n", env!("CARGO_PKG_VERSION")).as_bytes())
+        .ok();
 
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
@@ -126,6 +130,11 @@ fn handle_client(
         }
 
         if input == ".quit" {
+            {
+                let db = db_mutex.lock().unwrap();
+                db.flush().ok();
+            }
+            wal::clear(&wal_path).ok();
             stream.write_all(b"shutting down server\n--END--\n").ok();
             println!("{}", "← server shutting down".yellow());
             return;
@@ -154,15 +163,25 @@ fn handle_client(
             continue;
         }
 
-        if input.starts_with(".schema") {
+        if input == ".schema" || input.starts_with(".schema ") {
             let table_name = input.trim_start_matches(".schema").trim();
             let mut response = String::new();
-            if table_name.is_empty() {
-                response.push_str("Usage: .schema <table_name>\n");
+            let db = db_mutex.lock().unwrap();
+            let targets: Vec<String> = if table_name.is_empty() {
+                let tables = db.table_names();
+                if tables.is_empty() {
+                    response.push_str("(no tables)\n");
+                }
+                tables
+            } else if db.get_columns(table_name).is_some() {
+                vec![table_name.to_string()]
             } else {
-                let db = db_mutex.lock().unwrap();
-                if let Some(columns) = db.get_columns(table_name) {
-                    response.push_str(&format!("Table: {}\n", table_name));
+                response.push_str(&format!("Table '{}' not found\n", table_name));
+                vec![]
+            };
+            for t in targets {
+                if let Some(columns) = db.get_columns(&t) {
+                    response.push_str(&format!("Table: {}\n", t));
                     for col in &columns {
                         let type_str = match col.data_type {
                             crate::parser::DataType::Int => "INT",
@@ -172,8 +191,6 @@ fn handle_client(
                         };
                         response.push_str(&format!("  {:<12} {}\n", col.name, type_str));
                     }
-                } else {
-                    response.push_str(&format!("Table '{}' not found\n", table_name));
                 }
             }
             response.push_str("--END--\n");
@@ -181,10 +198,53 @@ fn handle_client(
             continue;
         }
 
+        if input == ".indexes" || input.starts_with(".indexes ") {
+            let filter = input.trim_start_matches(".indexes").trim();
+            let db = db_mutex.lock().unwrap();
+            let mut response = String::new();
+            if !filter.is_empty() && db.get_columns(filter).is_none() {
+                response.push_str(&format!("Table '{}' not found\n", filter));
+            } else {
+                let indexes: Vec<_> = db
+                    .list_indexes()
+                    .into_iter()
+                    .filter(|i| filter.is_empty() || i.table == filter)
+                    .collect();
+                if indexes.is_empty() {
+                    response.push_str("(no secondary indexes)\n");
+                } else {
+                    response.push_str("Secondary indexes:\n");
+                    for idx in indexes {
+                        response.push_str(&format!(
+                            "  • {} ON {} ({})\n",
+                            idx.name, idx.table, idx.column
+                        ));
+                    }
+                }
+            }
+            response.push_str("--END--\n");
+            stream.write_all(response.as_bytes()).ok();
+            continue;
+        }
+
+        if input == ".dump" || input.starts_with(".dump ") {
+            let filter = input.trim_start_matches(".dump").trim();
+            let filter_opt = if filter.is_empty() { None } else { Some(filter) };
+            let db = db_mutex.lock().unwrap();
+            let response = match db.dump_sql(filter_opt) {
+                Ok(sql) if sql.is_empty() => "(empty database)\n--END--\n".to_string(),
+                Ok(sql) => format!("{}--END--\n", sql),
+                Err(e) => format!("✗ {}\n--END--\n", e),
+            };
+            stream.write_all(response.as_bytes()).ok();
+            continue;
+        }
+
         if input == ".stats" {
-            let (tables, total_rows, db_size, wal_size) = {
+            let (tables, indexes, total_rows, db_size, wal_size, max_depth) = {
                 let db = db_mutex.lock().unwrap();
                 let tables = db.table_count();
+                let indexes = db.list_indexes().len();
                 let total_rows: usize = db
                     .table_names()
                     .iter()
@@ -194,11 +254,12 @@ fn handle_client(
                 let wal_size = std::fs::metadata(wal_path.as_str())
                     .map(|m| m.len())
                     .unwrap_or(0);
-                (tables, total_rows, db_size, wal_size)
+                let max_depth = db.max_btree_depth();
+                (tables, indexes, total_rows, db_size, wal_size, max_depth)
             };
             let response = format!(
-                "Database stats:\n  Tables     : {}\n  Total rows : {}\n  File size  : {} bytes\n  WAL size   : {} bytes\n--END--\n",
-                tables, total_rows, db_size, wal_size
+                "Database stats:\n  Tables       : {}\n  Indexes      : {}\n  Total rows   : {}\n  File size    : {} bytes\n  WAL size     : {} bytes\n  B-Tree depth : {}\n--END--\n",
+                tables, indexes, total_rows, db_size, wal_size, max_depth
             );
             stream.write_all(response.as_bytes()).ok();
             continue;
@@ -213,7 +274,17 @@ fn handle_client(
         );
 
         if input == ".help" {
-            let response = "REPL Commands:\n  .tables      - List all tables\n  .schema <t>  - Show table schema\n  .stats       - Show database statistics\n  .help        - Show this help message\n  .exit        - Disconnect\n  .quit        - Shutdown server\n--END--\n";
+            let response = "REPL Commands:\n  .tables           - List all tables\n  .schema [table]   - Show schema\n  .indexes [table]  - List secondary indexes\n  .dump [table]     - Print SQL dump\n  .stats            - Show database statistics\n  .help             - Show this help message\n  .exit             - Disconnect\n  .quit             - Shutdown server\n--END--\n";
+            stream.write_all(response.as_bytes()).ok();
+            continue;
+        }
+
+        if input.starts_with('.') {
+            let cmd = input.split_whitespace().next().unwrap_or(input);
+            let response = format!(
+                "✗ Unknown command '{}'. Send .help for available commands.\n--END--\n",
+                cmd
+            );
             stream.write_all(response.as_bytes()).ok();
             continue;
         }
@@ -386,7 +457,7 @@ fn execute_read(db: &Database, stmt: &Statement) -> Result<String, String> {
 
             let (rows, _) = db.select(table.clone(), columns_query, condition_query, order_by_query, limit_query)?;
             let columns_def = db.get_columns(table).ok_or("Table not found")?;
-            Ok(format_table_plain(&columns_def, &rows))
+            Ok(format_table_plain(&columns_def, columns, &rows))
         }
         Statement::Explain { inner } => {
             if let Some(query_plan) = planner::plan(db, inner) {
@@ -446,16 +517,19 @@ fn execute_write(db: &mut Database, stmt: Statement) -> Result<String, String> {
     }
 }
 
-fn format_table_plain(columns: &[parser::ColumnDef], rows: &[Vec<parser::Value>]) -> String {
+fn format_table_plain(
+    columns: &[parser::ColumnDef],
+    requested: &[String],
+    rows: &[Vec<parser::Value>],
+) -> String {
     if rows.is_empty() {
         return "(empty table)".to_string();
     }
 
-    let select_all = rows[0].len() == columns.len();
-    let headers: Vec<String> = if select_all {
+    let headers: Vec<String> = if requested.contains(&"*".to_string()) {
         columns.iter().map(|c| c.name.clone()).collect()
     } else {
-        (0..rows[0].len()).map(|i| format!("col{}", i)).collect()
+        requested.to_vec()
     };
 
     let widths: Vec<usize> = headers

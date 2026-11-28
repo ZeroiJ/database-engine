@@ -84,6 +84,54 @@ pub enum WhereClause {
     Or(Box<WhereClause>, Box<WhereClause>),
 }
 
+fn describe_token(tok: &Token) -> String {
+    match tok {
+        Token::Select => "SELECT".to_string(),
+        Token::Insert => "INSERT".to_string(),
+        Token::Into => "INTO".to_string(),
+        Token::Create => "CREATE".to_string(),
+        Token::Table => "TABLE".to_string(),
+        Token::Delete => "DELETE".to_string(),
+        Token::Update => "UPDATE".to_string(),
+        Token::Set => "SET".to_string(),
+        Token::From => "FROM".to_string(),
+        Token::Where => "WHERE".to_string(),
+        Token::And => "AND".to_string(),
+        Token::Or => "OR".to_string(),
+        Token::Values => "VALUES".to_string(),
+        Token::Index => "INDEX".to_string(),
+        Token::Drop => "DROP".to_string(),
+        Token::On => "ON".to_string(),
+        Token::Explain => "EXPLAIN".to_string(),
+        Token::Order => "ORDER".to_string(),
+        Token::By => "BY".to_string(),
+        Token::Limit => "LIMIT".to_string(),
+        Token::Asc => "ASC".to_string(),
+        Token::Desc => "DESC".to_string(),
+        Token::Star => "'*'".to_string(),
+        Token::Comma => "','".to_string(),
+        Token::LParen => "'('".to_string(),
+        Token::RParen => "')'".to_string(),
+        Token::Equals => "'='".to_string(),
+        Token::GreaterThan => "'>'".to_string(),
+        Token::LessThan => "'<'".to_string(),
+        Token::Ident(s) => format!("identifier '{}'", s),
+        Token::Number(n) => format!("integer {}", n),
+        Token::Float(f) => format!("float {}", f),
+        Token::Boolean(b) => format!("boolean {}", b),
+        Token::String(s) => format!("string '{}'", s),
+        Token::UnsupportedOp(op) => format!("unsupported operator '{}'", op),
+        Token::Unknown(s) => {
+            if s == "\"" {
+                "double quote '\"' (use single quotes '...' for TEXT values)".to_string()
+            } else {
+                s.clone()
+            }
+        }
+        Token::Eof => "end of input".to_string(),
+    }
+}
+
 pub fn parse(tokens: Vec<Token>) -> Result<Statement, String> {
     let mut tokens = tokens.into_iter().peekable();
 
@@ -102,17 +150,21 @@ pub fn parse(tokens: Vec<Token>) -> Result<Statement, String> {
             match next {
                 Some(&Token::Table) => parse_create_table(&mut tokens),
                 Some(&Token::Index) => parse_create_index(&mut tokens),
-                _ => Err(format!(
-                    "Expected TABLE or INDEX after CREATE, got: {:?}",
-                    next
+                Some(tok) => Err(format!(
+                    "Expected TABLE or INDEX after CREATE, got {}",
+                    describe_token(tok)
                 )),
+                None => Err("Expected TABLE or INDEX after CREATE".to_string()),
             }
         }
         Some(Token::Delete) => parse_delete(&mut tokens),
         Some(Token::Update) => parse_update(&mut tokens),
         Some(Token::Drop) => parse_drop_index(&mut tokens),
-        Some(tok) => Err(format!("Unrecognized statement start: {:?}", tok)),
-        None => Err("Empty input".to_string()),
+        Some(Token::Eof) | None => Err("Empty input".to_string()),
+        Some(tok) => Err(format!(
+            "Unrecognized SQL statement starting with {}. Supported: SELECT, INSERT, UPDATE, DELETE, CREATE TABLE, CREATE INDEX, DROP INDEX, EXPLAIN",
+            describe_token(&tok)
+        )),
     }
 }
 
@@ -187,18 +239,31 @@ fn parse_select(
     let limit = if let Some(&Token::Limit) = tokens.peek() {
         tokens.next();
         let n = match tokens.next() {
-            Some(Token::Number(n)) => n,
-            Some(tok) => return Err(format!("Expected number after LIMIT, got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(Token::Number(n)) if n >= 0 => n as usize,
+            Some(Token::Number(n)) => {
+                return Err(format!("LIMIT must be non-negative, got {}", n))
+            }
+            Some(tok) => {
+                return Err(format!(
+                    "Expected non-negative integer after LIMIT, got {}",
+                    describe_token(&tok)
+                ))
+            }
+            None => return Err("Unexpected end of input after LIMIT".to_string()),
         };
-        Some(n as usize)
+        Some(n)
     } else {
         None
     };
 
     match tokens.next() {
         Some(Token::Eof) | None => {}
-        Some(tok) => return Err(format!("Unexpected token after statement: {:?}", tok)),
+        Some(tok) => {
+            return Err(format!(
+                "Unexpected token after SELECT statement: {}",
+                describe_token(&tok)
+            ))
+        }
     }
 
     Ok(Statement::Select {
@@ -245,15 +310,25 @@ fn parse_insert(
             Some(Token::Boolean(b)) => values.push(Value::Boolean(b)),
             Some(Token::String(s)) => values.push(Value::Text(s)),
             Some(Token::RParen) => break,
-            Some(tok) => return Err(format!("Expected value or ), got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(tok) => {
+                return Err(format!(
+                    "Expected literal value or ')' in VALUES list, got {}",
+                    describe_token(&tok)
+                ))
+            }
+            None => return Err("Unexpected end of input in VALUES list".to_string()),
         }
 
         match tokens.next() {
             Some(Token::Comma) => {}
             Some(Token::RParen) => break,
-            Some(tok) => return Err(format!("Expected , or ), got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(tok) => {
+                return Err(format!(
+                    "Expected ',' or ')' in VALUES list, got {}",
+                    describe_token(&tok)
+                ))
+            }
+            None => return Err("Unexpected end of input (missing closing ')')".to_string()),
         }
     }
 
@@ -291,8 +366,13 @@ fn parse_create_table(
         let name = match tokens.next() {
             Some(Token::Ident(n)) => n,
             Some(Token::RParen) => break,
-            Some(tok) => return Err(format!("Expected column name or ), got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(tok) => {
+                return Err(format!(
+                    "Expected column name or ')', got {}",
+                    describe_token(&tok)
+                ))
+            }
+            None => return Err("Unexpected end of input inside column list".to_string()),
         };
 
         if name == ")" {
@@ -305,10 +385,26 @@ fn parse_create_table(
                 "float" => DataType::Float,
                 "boolean" => DataType::Boolean,
                 "text" => DataType::Text,
-                _ => return Err(format!("Unknown data type: {}", dt)),
+                _ => {
+                    return Err(format!(
+                        "Unknown data type '{}' for column '{}' (supported: INT, TEXT, FLOAT, BOOLEAN)",
+                        dt, name
+                    ))
+                }
             },
-            Some(tok) => return Err(format!("Expected data type, got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(tok) => {
+                return Err(format!(
+                    "Expected data type for column '{}' (INT, TEXT, FLOAT, BOOLEAN), got {}",
+                    name,
+                    describe_token(&tok)
+                ))
+            }
+            None => {
+                return Err(format!(
+                    "Expected data type for column '{}' (INT, TEXT, FLOAT, BOOLEAN)",
+                    name
+                ))
+            }
         };
 
         columns.push(ColumnDef { name, data_type });
@@ -316,9 +412,21 @@ fn parse_create_table(
         match tokens.next() {
             Some(Token::Comma) => continue,
             Some(Token::RParen) => break,
-            Some(tok) => return Err(format!("Expected , or ), got: {:?}", tok)),
-            None => return Err("Unexpected end of input".to_string()),
+            Some(tok) => {
+                return Err(format!(
+                    "Expected ',' or ')' after column definition, got {}",
+                    describe_token(&tok)
+                ))
+            }
+            None => return Err("Unexpected end of input (missing closing ')')".to_string()),
         }
+    }
+
+    if columns.is_empty() {
+        return Err(format!(
+            "Table '{}' must have at least one column (e.g. CREATE TABLE {} (id INT, name TEXT))",
+            table, table
+        ));
     }
 
     match tokens.next() {
@@ -391,8 +499,13 @@ fn parse_update(
         Some(Token::Float(f)) => Value::Float(f),
         Some(Token::Boolean(b)) => Value::Boolean(b),
         Some(Token::String(s)) => Value::Text(s),
-        Some(tok) => return Err(format!("Expected value, got: {:?}", tok)),
-        None => return Err("Unexpected end of input".to_string()),
+        Some(tok) => {
+            return Err(format!(
+                "Expected literal value in SET clause, got {}",
+                describe_token(&tok)
+            ))
+        }
+        None => return Err("Unexpected end of input (expected value in SET clause)".to_string()),
     };
 
     let condition = if let Some(&Token::Where) = tokens.peek() {
@@ -420,16 +533,38 @@ fn parse_condition(
 ) -> Result<Condition, String> {
     let column = match tokens.next() {
         Some(Token::Ident(name)) => name,
-        Some(tok) => return Err(format!("Expected column name, got: {:?}", tok)),
-        None => return Err("Unexpected end of input".to_string()),
+        Some(tok) => {
+            return Err(format!(
+                "Expected column name in WHERE clause, got {}",
+                describe_token(&tok)
+            ))
+        }
+        None => return Err("Unexpected end of input in WHERE clause".to_string()),
     };
 
     let operator = match tokens.next() {
         Some(Token::Equals) => Operator::Eq,
         Some(Token::GreaterThan) => Operator::Gt,
         Some(Token::LessThan) => Operator::Lt,
-        Some(tok) => return Err(format!("Expected operator, got: {:?}", tok)),
-        None => return Err("Unexpected end of input".to_string()),
+        Some(Token::UnsupportedOp(op)) => {
+            return Err(format!(
+                "Operator '{}' is not supported in WHERE clause (supported operators: =, >, <)",
+                op
+            ))
+        }
+        Some(tok) => {
+            return Err(format!(
+                "Expected comparison operator (=, >, <) after '{}', got {}",
+                column,
+                describe_token(&tok)
+            ))
+        }
+        None => {
+            return Err(format!(
+                "Expected comparison operator (=, >, <) after '{}'",
+                column
+            ))
+        }
     };
 
     let value = match tokens.next() {
@@ -437,8 +572,14 @@ fn parse_condition(
         Some(Token::Float(f)) => Value::Float(f),
         Some(Token::Boolean(b)) => Value::Boolean(b),
         Some(Token::String(s)) => Value::Text(s),
-        Some(tok) => return Err(format!("Expected value, got: {:?}", tok)),
-        None => return Err("Unexpected end of input".to_string()),
+        Some(tok) => {
+            return Err(format!(
+                "Expected literal value after '{}' in WHERE clause, got {}",
+                column,
+                describe_token(&tok)
+            ))
+        }
+        None => return Err("Unexpected end of input (expected value in WHERE clause)".to_string()),
     };
 
     Ok(Condition {
@@ -549,17 +690,40 @@ fn parse_create_index(
 fn parse_drop_index(
     tokens: &mut std::iter::Peekable<std::vec::IntoIter<Token>>,
 ) -> Result<Statement, String> {
-    tokens.next();
+    match tokens.next() {
+        Some(Token::Index) => {}
+        Some(Token::Table) => {
+            return Err("DROP TABLE is not supported in SQL yet (supported: DROP INDEX <name>)"
+                .to_string())
+        }
+        Some(tok) => {
+            return Err(format!(
+                "Expected INDEX after DROP, got {}",
+                describe_token(&tok)
+            ))
+        }
+        None => return Err("Expected INDEX after DROP (syntax: DROP INDEX <name>)".to_string()),
+    }
 
     let index_name = match tokens.next() {
         Some(Token::Ident(name)) => name,
-        Some(tok) => return Err(format!("Expected index name, got: {:?}", tok)),
-        None => return Err("Unexpected end of input".to_string()),
+        Some(tok) => {
+            return Err(format!(
+                "Expected index name after DROP INDEX, got {}",
+                describe_token(&tok)
+            ))
+        }
+        None => return Err("Expected index name after DROP INDEX".to_string()),
     };
 
     match tokens.next() {
         Some(Token::Eof) | None => {}
-        Some(tok) => return Err(format!("Unexpected token after statement: {:?}", tok)),
+        Some(tok) => {
+            return Err(format!(
+                "Unexpected token after DROP INDEX: {}",
+                describe_token(&tok)
+            ))
+        }
     }
 
     Ok(Statement::DropIndex { index_name })
@@ -783,5 +947,40 @@ mod tests {
         } else {
             panic!("Expected Select statement");
         }
+    }
+
+    #[test]
+    fn test_human_friendly_parse_errors() {
+        let drop_tbl = parse(tokenize("DROP TABLE users")).unwrap_err();
+        assert!(drop_tbl.contains("DROP TABLE is not supported"));
+
+        let bad_op = parse(tokenize("SELECT * FROM users WHERE age != 10")).unwrap_err();
+        assert!(bad_op.contains("!="));
+        assert!(bad_op.contains("supported operators"));
+
+        let neg_limit = parse(tokenize("SELECT * FROM users LIMIT -1")).unwrap_err();
+        assert!(neg_limit.contains("non-negative"));
+
+        let empty_tbl = parse(tokenize("CREATE TABLE users ()")).unwrap_err();
+        assert!(empty_tbl.contains("at least one column"));
+
+        let dbl_quote = parse(tokenize("INSERT INTO users VALUES (\"alice\")")).unwrap_err();
+        assert!(dbl_quote.contains("single quotes"));
+
+        let neg_val = parse(tokenize("SELECT * FROM t WHERE x = -5")).unwrap();
+        assert_eq!(
+            neg_val,
+            Statement::Select {
+                table: "t".to_string(),
+                columns: vec!["*".to_string()],
+                condition: Some(WhereClause::Single(Condition {
+                    column: "x".to_string(),
+                    operator: Operator::Eq,
+                    value: Value::Integer(-5),
+                })),
+                order_by: None,
+                limit: None,
+            }
+        );
     }
 }
