@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>rustdb — A tiny SQL database, built from scratch in Rust</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="See how rustdb turns SQL into 4KB pages, B-Trees, and a binary WAL. Guided walkthroughs, animated traces, and interactive storage labs." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="/" aria-current="page">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-title">rustdb</span>
+        <span class="brand-version">v0.4.1</span>
+      </a>
+
+      <div class="header-segments">
+        <button type="button" class="seg-cell seg-dial" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Toggle theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span class="seg-label-desktop" data-theme-label>Dark</span>
+        </button>
+
+        <button type="button" class="seg-cell" data-motion-toggle aria-pressed="false" aria-label="Reduce animations" title="Toggle motion">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+          </svg>
+          <span class="seg-label-desktop" data-motion-label>Motion On</span>
+        </button>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="seg-cell" href="/learn/">Learn</a>
+          <a class="seg-cell" href="/cookbook/">Cookbook</a>
+          <a class="seg-cell" href="/internals/">Internals</a>
+          <a class="seg-cell" href="/traces/">Traces</a>
+          <a class="seg-cell" href="/storage/">Storage</a>
+          <a class="seg-cell" href="/playground/">Playground</a>
+          <a class="seg-cell" href="/limitations/">Limits</a>
+          <a class="seg-cell" href="https://github.com/zeroij/database-engine" rel="noopener noreferrer" aria-label="GitHub repository">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+          </a>
+        </nav>
+
+        <button type="button" id="mobile-menu-toggle" class="menu-toggle-btn" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Open navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    <ul class="mobile-nav-list">
+      <li><a href="/" aria-current="page">Home</a></li>
+      <li><a href="/learn/">Learn — REPL Walkthrough</a></li>
+      <li><a href="/cookbook/">Cookbook — SQL &amp; Errors</a></li>
+      <li><a href="/internals/">Internals — Architecture Map</a></li>
+      <li><a href="/traces/">Traces — Animated Steps A–D</a></li>
+      <li><a href="/storage/">Storage — 4KB, B-Tree &amp; WAL Lab</a></li>
+      <li><a href="/playground/">Playground — Simulated Explorer</a></li>
+      <li><a href="/limitations/">Limitations — Honest Ledger</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <!-- Beat 1: Editorial Hero -->
+    <section class="hero-editorial">
+      <div class="container">
+        <div class="hero-eyebrow">
+          <span class="status-badge status-partial">Experimental / learning project</span>
+          <span>Built in Rust · 4KB Pages · Disk B-Tree · WAL</span>
+        </div>
+
+        <h1>A tiny SQL database, built from scratch in Rust.</h1>
+        <p class="lead">
+          See how <code class="inline-code">INSERT INTO users VALUES (1, 'alice');</code> travels from plain text into 4KB disk pages and a crash-safe log.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="/learn/">
+            <span>Learn to use it</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+          </a>
+          <a class="btn btn-secondary" href="/traces/">Watch animated traces</a>
+        </div>
+        <p class="hero-sublinks">
+          Or jump to the <a href="/storage/">interactive 4KB storage lab</a>, <a href="/playground/">simulated playground</a>, or <a href="/limitations/">honest limits</a>.
+        </p>
+      </div>
+    </section>
+
+    <!-- Beat 2: Centered Interactive Engine Workbench over #1612F8 Barcode Ribbon -->
+    <section class="hero-showcase-band" aria-label="Interactive rustdb engine workbench preview">
+      <div class="barcode-backdrop" aria-hidden="true"></div>
+      <div class="container">
+        <div class="workbench-window">
+          <div class="workbench-titlebar">
+            <div style="display:flex; align-items:center; gap:12px;">
+              <div class="window-dots" aria-hidden="true">
+                <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+              </div>
+              <span style="font-family:var(--font-mono); font-size:0.75rem; color:var(--text-muted);">mydb.db — live engine preview</span>
+            </div>
+
+            <div class="workbench-tabs" role="group" aria-label="Select SQL query to animate">
+              <button type="button" class="pill-btn" data-hero-op="create" aria-pressed="true">1. CREATE TABLE</button>
+              <button type="button" class="pill-btn" data-hero-op="insert" aria-pressed="false">2. INSERT (1, 'alice')</button>
+              <button type="button" class="pill-btn" data-hero-op="select" aria-pressed="false">3. SELECT *</button>
+            </div>
+          </div>
+
+          <div class="workbench-body">
+            <!-- Left Sidebar -->
+            <aside class="wb-sidebar" aria-label="Database objects">
+              <div>
+                <div class="card-label">Database</div>
+                <div style="display:grid; gap:6px; font-family:var(--font-mono); font-size:0.75rem;">
+                  <div style="display:flex; justify-content:space-between; gap:8px;"><span>mydb.db</span><span id="wb-db-size" style="color:var(--text-muted);">12 KB</span></div>
+                  <div style="display:flex; justify-content:space-between; gap:8px;"><span>mydb.wal</span><span id="wb-wal-size" style="color:var(--text-muted);">Ckpt (v1)</span></div>
+                </div>
+              </div>
+
+              <div>
+                <div class="card-label">Table</div>
+                <div style="padding:8px 10px; background:var(--bg-surface); border:1px solid var(--border-subtle); font-family:var(--font-mono); font-size:0.75rem;">
+                  <strong>users</strong><br />
+                  <span style="color:var(--text-muted);">id INT, name TEXT</span>
+                </div>
+              </div>
+
+              <div>
+                <div class="card-label">Watch Next</div>
+                <button type="button" class="wb-nav-item" data-hero-op="create" aria-pressed="true"><span>CREATE TABLE</span><span>01</span></button>
+                <button type="button" class="wb-nav-item" data-hero-op="insert" aria-pressed="false"><span>INSERT alice</span><span>02</span></button>
+                <button type="button" class="wb-nav-item" data-hero-op="select" aria-pressed="false"><span>SELECT *</span><span>03</span></button>
+              </div>
+            </aside>
+
+            <!-- Center: Tokenizer Strip + Terminal + Isometric Machine SVG -->
+            <div class="wb-center">
+              <div id="wb-token-strip" class="token-strip" aria-label="SQL tokens"></div>
+
+              <div class="terminal-shell">
+                <div class="terminal-header">
+                  <span class="terminal-title" id="hero-step-sql">CREATE TABLE users (id INT, name TEXT);</span>
+                  <span class="file-pill" id="hero-step-file">src/catalog.rs</span>
+                </div>
+                <pre id="wb-repl-out" class="terminal-body" style="padding:10px 14px; font-size:0.8rem;"></pre>
+              </div>
+
+              <div style="background:var(--bg-inset); border:1px solid var(--border-subtle); padding:8px;">
+                <svg class="hero-svg" viewBox="0 0 640 365" role="img" aria-labelledby="hero-machine-title hero-machine-desc">
+                  <title id="hero-machine-title">Isometric diagram of rustdb engine</title>
+                  <desc id="hero-machine-desc">Animated flow across Lexer/Parser, WAL, Buffer Pool, Catalog Page 0, TableHeap Page 1, and DiskBTree Page 2.</desc>
+
+                  <g stroke="var(--border-subtle)" stroke-width="1" opacity="0.65">
+                    <line x1="70" y1="265" x2="320" y2="140" />
+                    <line x1="150" y1="305" x2="400" y2="180" />
+                    <line x1="320" y1="140" x2="570" y2="265" />
+                    <line x1="240" y1="180" x2="490" y2="305" />
+                  </g>
+
+                  <g id="iso-mod-parser" class="iso-mod" transform="translate(36, 16)">
+                    <polygon points="95,10 190,50 95,90 0,50" fill="var(--sub-parser-bg)" stroke="var(--sub-parser-fg)" stroke-width="1.8" />
+                    <polygon points="0,50 95,90 95,114 0,74" fill="var(--bg-surface)" stroke="var(--sub-parser-fg)" stroke-width="1.4" />
+                    <polygon points="95,90 190,50 190,74 95,114" fill="var(--bg-elevated)" stroke="var(--sub-parser-fg)" stroke-width="1.4" />
+                    <text x="95" y="45" text-anchor="middle" fill="var(--sub-parser-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">LEXER + PARSER</text>
+                    <text x="95" y="61" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">tokens -&gt; AST</text>
+                  </g>
+
+                  <g id="iso-mod-wal" class="iso-mod" transform="translate(390, 14)">
+                    <polygon points="105,12 210,52 105,92 0,52" fill="var(--sub-wal-bg)" stroke="var(--sub-wal-fg)" stroke-width="1.8" />
+                    <polygon points="0,52 105,92 105,116 0,76" fill="var(--bg-surface)" stroke="var(--sub-wal-fg)" stroke-width="1.4" />
+                    <polygon points="105,92 210,52 210,76 105,116" fill="var(--bg-elevated)" stroke="var(--sub-wal-fg)" stroke-width="1.4" />
+                    <text x="105" y="47" text-anchor="middle" fill="var(--sub-wal-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">WAL (mydb.wal)</text>
+                    <text x="105" y="63" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">crash-safe tape</text>
+                  </g>
+
+                  <g transform="translate(202, 114)">
+                    <g id="iso-mod-buffer" class="iso-mod iso-ram-float">
+                      <polygon points="118,8 236,52 118,96 0,52" fill="var(--sub-buffer-bg)" stroke="var(--sub-buffer-fg)" stroke-width="1.8" />
+                      <polygon points="0,52 118,96 118,118 0,74" fill="var(--bg-surface)" stroke="var(--sub-buffer-fg)" stroke-width="1.4" />
+                      <polygon points="118,96 236,52 236,74 118,118" fill="var(--bg-elevated)" stroke="var(--sub-buffer-fg)" stroke-width="1.4" />
+                      <text x="118" y="46" text-anchor="middle" fill="var(--sub-buffer-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">BUFFER POOL (RAM)</text>
+                      <text x="118" y="62" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">1024 × 4KB frames</text>
+                    </g>
+                  </g>
+
+                  <g id="iso-mod-catalog" class="iso-mod" transform="translate(30, 232)">
+                    <polygon points="84,8 168,44 84,80 0,44" fill="var(--sub-catalog-bg)" stroke="var(--sub-catalog-fg)" stroke-width="1.8" />
+                    <polygon points="0,44 84,80 84,106 0,70" fill="var(--bg-surface)" stroke="var(--sub-catalog-fg)" stroke-width="1.4" />
+                    <polygon points="84,80 168,44 168,70 84,106" fill="var(--bg-elevated)" stroke="var(--sub-catalog-fg)" stroke-width="1.4" />
+                    <text x="84" y="40" text-anchor="middle" fill="var(--sub-catalog-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">PAGE 0: CATALOG</text>
+                    <text x="84" y="56" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">table directory</text>
+                  </g>
+
+                  <g id="iso-mod-heap" class="iso-mod" transform="translate(236, 242)">
+                    <polygon points="84,8 168,44 84,80 0,44" fill="var(--sub-heap-bg)" stroke="var(--sub-heap-fg)" stroke-width="1.8" />
+                    <polygon points="0,44 84,80 84,106 0,70" fill="var(--bg-surface)" stroke="var(--sub-heap-fg)" stroke-width="1.4" />
+                    <polygon points="84,80 168,44 168,70 84,106" fill="var(--bg-elevated)" stroke="var(--sub-heap-fg)" stroke-width="1.4" />
+                    <text x="84" y="40" text-anchor="middle" fill="var(--sub-heap-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">PAGE 1: HEAP</text>
+                    <text x="84" y="56" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">(1, 'alice') slot 0</text>
+                  </g>
+
+                  <g id="iso-mod-btree" class="iso-mod" transform="translate(442, 232)">
+                    <polygon points="84,8 168,44 84,80 0,44" fill="var(--sub-btree-bg)" stroke="var(--sub-btree-fg)" stroke-width="1.8" />
+                    <polygon points="0,44 84,80 84,106 0,70" fill="var(--bg-surface)" stroke="var(--sub-btree-fg)" stroke-width="1.4" />
+                    <polygon points="84,80 168,44 168,70 84,106" fill="var(--bg-elevated)" stroke="var(--sub-btree-fg)" stroke-width="1.4" />
+                    <text x="84" y="40" text-anchor="middle" fill="var(--sub-btree-fg)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">PAGE 2: B-TREE</text>
+                    <text x="84" y="56" text-anchor="middle" fill="var(--text-primary)" font-family="JetBrains Mono, monospace" font-size="10">row_id 1 -&gt; (1,0)</text>
+                  </g>
+
+                  <g fill="none" stroke-width="2">
+                    <path id="path-parser-wal" d="M 226,66 L 390,66" stroke="var(--border-strong)" />
+                    <path id="path-parser-buf" d="M 178,104 L 245,144" stroke="var(--border-strong)" />
+                    <path id="path-wal-buf" d="M 442,104 L 392,144" stroke="var(--border-strong)" />
+                    <path id="path-buf-cat" d="M 248,212 L 154,254" stroke="var(--border-strong)" />
+                    <path id="path-buf-heap" d="M 320,222 L 320,252" stroke="var(--border-strong)" />
+                    <path id="path-buf-btree" d="M 392,212 L 482,254" stroke="var(--border-strong)" />
+                  </g>
+
+                  <g id="hero-packet" transform="translate(131, 66)">
+                    <circle r="8" fill="var(--brand-cobalt)" stroke="#ffffff" stroke-width="2"></circle>
+                    <circle r="13" fill="none" stroke="var(--brand-cobalt)" stroke-width="1.5" opacity="0.65"></circle>
+                  </g>
+                </svg>
+              </div>
+              <div id="hero-step-note" style="font-size:0.88rem; color:var(--text-secondary);">Creates a page for rows, a B-Tree root, and saves the table in Page 0.</div>
+            </div>
+
+            <!-- Right Inspector -->
+            <aside class="wb-inspector" aria-label="Live page state">
+              <div class="card-label" style="margin:0;">What's Inside Now</div>
+              <div class="state-box" style="border:1px solid var(--border-subtle);">
+                <div class="state-box-title">Page 0 · Directory</div>
+                <div class="state-box-value" id="wb-p0">users schema</div>
+              </div>
+              <div class="state-box" style="border:1px solid var(--border-subtle);">
+                <div class="state-box-title">Page 1 · Row Storage</div>
+                <div class="state-box-value" id="wb-p1">empty page</div>
+              </div>
+              <div class="state-box" style="border:1px solid var(--border-subtle);">
+                <div class="state-box-title">Page 2 · B-Tree</div>
+                <div class="state-box-value" id="wb-p2">empty root</div>
+              </div>
+              <div class="state-box" style="border:1px solid var(--border-subtle);">
+                <div class="state-box-title">WAL · Safety Log</div>
+                <div class="state-box-value" id="wb-wal">[CreateTable][Ckpt]</div>
+              </div>
+              <a class="btn btn-secondary btn-sm" href="/traces/" style="margin-top:auto;">Open step-by-step traces &rarr;</a>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Beat 3: Spacious 3-Step Visual Story (No jargon walls!) -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">One Idea at a Time</span>
+            <h2>Three places to explore next. <span class="heading-muted">Pick your pace.</span></h2>
+          </div>
+        </div>
+
+        <div class="hairline-grid hairline-cols-3">
+          <article class="hairline-cell reveal-card">
+            <div>
+              <span class="sub-pill sub-parser">Step 1 · Learn to Use</span>
+              <h3 style="margin-top:14px;">Run SQL in the terminal</h3>
+              <p>Follow 6 guided steps on <code class="inline-code">mydb.db</code> from creating <code class="inline-code">users</code> to recovering after a crash.</p>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <a class="btn btn-secondary btn-sm" href="/learn/">Open 6-step REPL tour &rarr;</a>
+              <a href="/cookbook/" style="font-family:var(--font-mono); font-size:0.75rem;">Or browse SQL Cookbook &amp; Errors</a>
+            </div>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div>
+              <span class="sub-pill sub-heap">Step 2 · Play with Storage</span>
+              <h3 style="margin-top:14px;">Insert rows into 4KB pages</h3>
+              <p>Add <code class="inline-code">(1, 'alice')</code> yourself, overflow a 4KB page, trace a B-Tree search, and crash-test the WAL.</p>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <a class="btn btn-secondary btn-sm" href="/storage/">Open 4KB, B-Tree &amp; WAL Lab &rarr;</a>
+              <a href="/internals/" style="font-family:var(--font-mono); font-size:0.75rem;">Or inspect the 8-module architecture</a>
+            </div>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div>
+              <span class="sub-pill sub-wal">Step 3 · Know Limits</span>
+              <h3 style="margin-top:14px;">Honest ledger, zero hype</h3>
+              <p>See what works today, what is partial, and why <code class="inline-code">rustdb</code> does not have JOINs or transactions yet.</p>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <a class="btn btn-secondary btn-sm" href="/limitations/">Read honest status matrix &rarr;</a>
+              <a href="/playground/" style="font-family:var(--font-mono); font-size:0.75rem;">Or run simulated SQL scenarios</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Beat 4: Signature #1612F8 Closing Quickstart Band -->
+    <section class="closing-cobalt-band">
+      <div class="container">
+        <h2>Try it locally with Cargo. <span style="opacity:0.75;">Or stay in the browser to trace it visually.</span></h2>
+        <div class="closing-grid">
+          <div class="closing-cell">
+            <div class="card-label" style="color:rgba(255,255,255,0.75);">Run locally (Interactive REPL)</div>
+            <div class="terminal-shell">
+              <div class="terminal-header">
+                <span class="terminal-title">shell</span>
+                <button type="button" class="copy-btn" data-copy-target="closing-cli-cmd"><span data-copy-label>Copy</span></button>
+              </div>
+              <pre class="terminal-body"><code id="closing-cli-cmd">cargo build
+cargo run --bin rustdb -- mydb.db</code></pre>
+            </div>
+          </div>
+
+          <div class="closing-cell">
+            <div class="card-label" style="color:rgba(255,255,255,0.75);">Run one-line demo</div>
+            <div class="terminal-shell">
+              <div class="terminal-header">
+                <span class="terminal-title">scripts/demo.sh</span>
+                <button type="button" class="copy-btn" data-copy-target="closing-demo-cmd"><span data-copy-label>Copy</span></button>
+              </div>
+              <pre class="terminal-body"><code id="closing-demo-cmd">bash scripts/demo.sh</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="closing-pixel-bar" aria-hidden="true"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>rustdb · database-engine v0.4.1 · MIT License</span>
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/learn/">Learn</a>
+        <a href="/cookbook/">Cookbook</a>
+        <a href="/internals/">Internals</a>
+        <a href="/traces/">Traces</a>
+        <a href="/storage/">Storage</a>
+        <a href="/playground/">Playground</a>
+        <a href="/limitations/">Limits</a>
+      </nav>
+      <span>Experimental educational engine</span>
+    </div>
+  </footer>
+
+  <!-- Cloudflare Web Analytics hook (set token on deploy) -->
+  <!-- <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"YOUR_CF_TOKEN"}'></script> -->
+  <script src="/js/app.js"></script>
+  <script src="/js/hero.js"></script>
+</body>
+</html>

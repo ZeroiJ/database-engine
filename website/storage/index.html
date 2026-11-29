@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Storage Lab — Interactive 4KB Pages, B-Tree &amp; WAL · rustdb</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="Hands-on animations for rustdb 4KB slotted pages, Page 0 RDBCAT v2, primary DiskBTree vs secondary indexes, and WAL crash replay." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-title">rustdb</span>
+        <span class="brand-version">v0.4.1</span>
+      </a>
+
+      <div class="header-segments">
+        <button type="button" class="seg-cell seg-dial" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span class="seg-label-desktop" data-theme-label>Dark</span>
+        </button>
+
+        <button type="button" class="seg-cell" data-motion-toggle aria-pressed="false" aria-label="Reduce animations">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+          </svg>
+          <span class="seg-label-desktop" data-motion-label>Motion On</span>
+        </button>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="seg-cell" href="/learn/">Learn</a>
+          <a class="seg-cell" href="/cookbook/">Cookbook</a>
+          <a class="seg-cell" href="/internals/">Internals</a>
+          <a class="seg-cell" href="/traces/">Traces</a>
+          <a class="seg-cell" href="/storage/" aria-current="page">Storage</a>
+          <a class="seg-cell" href="/playground/">Playground</a>
+          <a class="seg-cell" href="/limitations/">Limits</a>
+          <a class="seg-cell" href="https://github.com/zeroij/database-engine" rel="noopener noreferrer" aria-label="GitHub repository">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+          </a>
+        </nav>
+
+        <button type="button" id="mobile-menu-toggle" class="menu-toggle-btn" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Open navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    <ul class="mobile-nav-list">
+      <li><a href="/">Home</a></li>
+      <li><a href="/learn/">Learn — REPL Walkthrough</a></li>
+      <li><a href="/cookbook/">Cookbook — SQL &amp; Errors</a></li>
+      <li><a href="/internals/">Internals — Architecture Map</a></li>
+      <li><a href="/traces/">Traces — Animated Steps A–D</a></li>
+      <li><a href="/storage/" aria-current="page">Storage — 4KB, B-Tree &amp; WAL Lab</a></li>
+      <li><a href="/playground/">Playground — Simulated Explorer</a></li>
+      <li><a href="/limitations/">Limitations — Honest Ledger</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <span class="section-kicker">Interactive Storage Lab · 4KB Pages, B-Tree &amp; WAL</span>
+        <h1>How <code class="inline-code">mydb.db</code> &amp; <code class="inline-code">mydb.wal</code> work. <span class="heading-muted">Click to animate each structure.</span></h1>
+        <p class="lead">
+          Three focused labs: add rows to a 4,096-byte page, watch a B-Tree pointer lookup beam, and simulate a crash before pages flush to disk.
+        </p>
+      </div>
+    </section>
+
+    <!-- Lab 1: 4KB Page & Slot Allocator -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Lab 1 · Fixed 4KB Pages</span>
+            <h2>Page 0 Catalog &amp; Linked TablePages</h2>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" id="lab-add-alice" class="btn btn-cobalt btn-sm">Insert (1, 'alice')</button>
+            <button type="button" id="lab-add-bob" class="btn btn-secondary btn-sm">Insert (2, 'bob')</button>
+            <button type="button" id="lab-add-big" class="btn btn-secondary btn-sm">Overflow Page (&gt;4KB)</button>
+            <button type="button" id="lab-page-reset" class="btn btn-secondary btn-sm">Reset</button>
+          </div>
+        </div>
+
+        <div class="lab-stage reveal-card">
+          <div id="lab-page-msg" class="callout callout-what" style="margin:0;">
+            <div class="callout-title">Interactive Page State</div>
+            <p>Click a button above to watch rows land in 4KB pages.</p>
+          </div>
+
+          <div class="page-strip">
+            <div class="page-block">
+              <div class="page-block-header">
+                <span style="color:var(--sub-catalog-fg);">PAGE 0 · CATALOG</span>
+                <span>0x0000..0x0FFF</span>
+              </div>
+              <p style="font-size:0.84rem; margin-bottom:6px;"><code class="inline-code">b"RDBCAT" + v2</code></p>
+              <p id="lab-p0-meta" style="font-size:0.82rem; margin:0; color:var(--text-primary); font-family:var(--font-mono);">heap_first: 1, heap_last: 1, next_row_id: 1</p>
+            </div>
+
+            <div class="page-block">
+              <div class="page-block-header">
+                <span style="color:var(--sub-heap-fg);">PAGE 1 · TABLE PAGE</span>
+                <span>0x1000..0x1FFF</span>
+              </div>
+              <div id="lab-p1-slots" class="slot-list"></div>
+            </div>
+
+            <div id="lab-p3-card" class="page-block" hidden>
+              <div class="page-block-header">
+                <span style="color:var(--sub-heap-fg);">PAGE 3 · LINKED PAGE</span>
+                <span>0x3000..0x3FFF</span>
+              </div>
+              <div class="slot-row">
+                <span>slot 0: [3, 'long_bio...']</span>
+                <span>RID(3, 0)</span>
+              </div>
+            </div>
+          </div>
+
+          <details class="rust-details">
+            <summary>
+              <span>Show Rust format details (src/catalog.rs · src/table_page.rs)</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            </summary>
+            <div class="rust-details-body">
+              <code class="inline-code">DiskManager</code> reads/writes 4,096-byte chunks at <code class="inline-code">page_id * 4096</code>. Page 0 stores <code class="inline-code">CatalogData</code> serialized with <code class="inline-code">bincode</code> (must fit in 4KB). Each <code class="inline-code">TablePage</code> stores <code class="inline-code">BTreeMap&lt;u16, Row&gt;</code> + <code class="inline-code">next_page_id</code>; when <code class="inline-code">insert_row()</code> hits "Page Full", <code class="inline-code">TableHeap</code> allocates and links a new page.
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lab 2: Animated DiskBTree Lookup -->
+    <section class="section-tight">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Lab 2 · B-Tree Pointer Lookup</span>
+            <h2>Primary <code class="inline-code">DiskBTree</code> vs Secondary Indexes</h2>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" id="lab-bt-s1" class="btn btn-cobalt btn-sm">Animate: Search row_id = 1</button>
+            <button type="button" id="lab-bt-sec" class="btn btn-secondary btn-sm">Animate: Secondary Index</button>
+          </div>
+        </div>
+
+        <div class="lab-stage reveal-card">
+          <p id="lab-bt-note" style="margin:0; font-weight:500;">Click either button to trace how <code class="inline-code">row_id</code> finds a row's physical <code class="inline-code">RecordId</code>.</p>
+
+          <div class="btree-visual">
+            <div id="lab-bt-root" class="btree-node-box">
+              <strong>1. DiskBTree Root (Page 2 · on disk)</strong> &mdash; <code class="inline-code">MAX_KEYS = 100</code> · <code class="inline-code">keys: [1, 2]</code>
+            </div>
+            <div id="lab-bt-leaf" class="btree-node-box">
+              <strong>2. Matched Pointer</strong> &mdash; <code class="inline-code">row_id 1 &rarr; RecordId { page_id: 1, slot_id: 0 }</code> (or secondary <code class="inline-code">BTree&lt;Vec&lt;i64&gt;&gt;</code> in RAM)
+            </div>
+            <div id="lab-bt-heap" class="btree-node-box">
+              <strong>3. Direct Heap Fetch (Page 1 · slot 0)</strong> &mdash; returns <code class="inline-code">[Integer(1), Text("alice")]</code>
+            </div>
+          </div>
+
+          <details class="rust-details">
+            <summary>
+              <span>Show Rust B-Tree details &amp; SipHash caveat (src/disk_btree.rs · src/btree.rs)</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            </summary>
+            <div class="rust-details-body">
+              <code class="inline-code">DiskBTree</code> only indexes internal <code class="inline-code">row_id</code>s. When you run <code class="inline-code">CREATE INDEX</code>, <code class="inline-code">IndexMeta</code> is saved on Page 0 and rebuilt into an in-memory <code class="inline-code">BTree&lt;Vec&lt;i64&gt;&gt;</code> (<code class="inline-code">t = 32</code>) on <code class="inline-code">open()</code>. <code class="inline-code">TEXT</code> indexes use SipHash, so <code class="inline-code">&gt;</code>/<code class="inline-code">&lt;</code> on text falls back to <code class="inline-code">FULL_SCAN</code>.
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lab 3: WAL Crash & Replay Simulator -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Lab 3 · Write-Ahead Log</span>
+            <h2>Simulate a crash &amp; watch <code class="inline-code">replay_wal()</code> recover</h2>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            <button type="button" id="lab-wal-log" class="btn btn-secondary btn-sm">1. Log Insert(2, 'bob')</button>
+            <button type="button" id="lab-wal-crash" class="btn btn-secondary btn-sm">2. Simulate Crash!</button>
+            <button type="button" id="lab-wal-replay" class="btn btn-cobalt btn-sm">3. Restart &amp; Replay</button>
+            <button type="button" id="lab-wal-reset" class="btn btn-secondary btn-sm">Reset</button>
+          </div>
+        </div>
+
+        <div class="lab-stage reveal-card">
+          <div id="lab-wal-tape" class="wal-tape" aria-label="Interactive WAL tape"></div>
+
+          <div class="state-strip" style="margin-top:0;">
+            <div class="state-box">
+              <div class="state-box-title">Buffer Pool (RAM)</div>
+              <div class="state-box-value" id="lab-wal-ram">—</div>
+            </div>
+            <div class="state-box">
+              <div class="state-box-title">Disk (mydb.db)</div>
+              <div class="state-box-value" id="lab-wal-disk">—</div>
+            </div>
+            <div class="state-box">
+              <div class="state-box-title">What just happened</div>
+              <div class="state-box-value" id="lab-wal-msg">—</div>
+            </div>
+          </div>
+
+          <details class="rust-details">
+            <summary>
+              <span>Show WAL binary format &amp; test confidence (src/wal.rs · src/lib.rs)</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            </summary>
+            <div class="rust-details-body">
+              <code class="inline-code">mydb.wal</code> begins with <code class="inline-code">b"RUSTDBWL"</code> + <code class="inline-code">u16(1)</code> followed by <code class="inline-code">[u32 LE len][bincode WalEntry]</code> synced via <code class="inline-code">sync_all()</code>. Unit and CLI integration tests verify replay after the last <code class="inline-code">Checkpoint</code>, though records do not carry CRC checksums yet.
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cobalt-band">
+      <div class="container">
+        <h2>Try queries in the Simulated Playground next.</h2>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:20px;">
+          <a class="btn btn-primary" href="/playground/">Open Simulated Playground</a>
+          <a class="btn btn-secondary" href="/limitations/">Read Limitations Ledger</a>
+        </div>
+      </div>
+      <div class="closing-pixel-bar" aria-hidden="true"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>rustdb · database-engine v0.4.1 · MIT License</span>
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/">Home</a>
+        <a href="/learn/">Learn</a>
+        <a href="/internals/">Internals</a>
+        <a href="/traces/">Traces</a>
+        <a href="/playground/">Playground</a>
+        <a href="/limitations/">Limits</a>
+      </nav>
+      <span>All 3 labs reflect real DiskDatabase logic</span>
+    </div>
+  </footer>
+
+  <script src="/js/app.js"></script>
+  <script src="/js/storage-lab.js"></script>
+</body>
+</html>

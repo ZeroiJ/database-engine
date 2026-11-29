@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Internals — 8-Module Architecture Map · rustdb</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="Click any module in rustdb's architecture to understand what it does in plain English and which Rust source files implement it." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-title">rustdb</span>
+        <span class="brand-version">v0.4.1</span>
+      </a>
+
+      <div class="header-segments">
+        <button type="button" class="seg-cell seg-dial" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span class="seg-label-desktop" data-theme-label>Dark</span>
+        </button>
+
+        <button type="button" class="seg-cell" data-motion-toggle aria-pressed="false" aria-label="Reduce animations">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+          </svg>
+          <span class="seg-label-desktop" data-motion-label>Motion On</span>
+        </button>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="seg-cell" href="/learn/">Learn</a>
+          <a class="seg-cell" href="/cookbook/">Cookbook</a>
+          <a class="seg-cell" href="/internals/" aria-current="page">Internals</a>
+          <a class="seg-cell" href="/traces/">Traces</a>
+          <a class="seg-cell" href="/storage/">Storage</a>
+          <a class="seg-cell" href="/playground/">Playground</a>
+          <a class="seg-cell" href="/limitations/">Limits</a>
+          <a class="seg-cell" href="https://github.com/zeroij/database-engine" rel="noopener noreferrer" aria-label="GitHub repository">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+          </a>
+        </nav>
+
+        <button type="button" id="mobile-menu-toggle" class="menu-toggle-btn" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Open navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    <ul class="mobile-nav-list">
+      <li><a href="/">Home</a></li>
+      <li><a href="/learn/">Learn — REPL Walkthrough</a></li>
+      <li><a href="/cookbook/">Cookbook — SQL &amp; Errors</a></li>
+      <li><a href="/internals/" aria-current="page">Internals — Architecture Map</a></li>
+      <li><a href="/traces/">Traces — Animated Steps A–D</a></li>
+      <li><a href="/storage/">Storage — 4KB, B-Tree &amp; WAL Lab</a></li>
+      <li><a href="/playground/">Playground — Simulated Explorer</a></li>
+      <li><a href="/limitations/">Limitations — Honest Ledger</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <span class="section-kicker">Architecture Map · src/</span>
+        <h1>Inside the <code class="inline-code">rustdb</code> engine. <span class="heading-muted">Eight small pieces working together.</span></h1>
+        <p class="lead">
+          Start with a calm bird's-eye view. Click any module below to read its job in plain English, then jump into the animated labs.
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="source-map">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Interactive Source Map</span>
+            <h2>Pick a module to inspect</h2>
+          </div>
+          <span class="file-pill">DiskDatabase (src/storage.rs)</span>
+        </div>
+
+        <div id="arch-grid" class="arch-grid" role="group" aria-label="rustdb architecture modules"></div>
+        <div id="arch-inspector" class="arch-inspector" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="section-tight">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Deep-Dive Labs</span>
+            <h2>Watch the engine move</h2>
+          </div>
+        </div>
+
+        <div class="hairline-grid hairline-cols-2">
+          <article class="hairline-cell reveal-card">
+            <div>
+              <span class="sub-pill sub-parser">Animated Traces A–D</span>
+              <h3 style="margin-top:12px;">Follow SQL step-by-step</h3>
+              <p>Play, pause, or scrub frame-by-frame through <code class="inline-code">CREATE TABLE</code>, <code class="inline-code">INSERT</code>, <code class="inline-code">SELECT</code>, and WAL crash recovery.</p>
+            </div>
+            <a class="btn btn-cobalt btn-sm" href="/traces/">Open Animated Traces &rarr;</a>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div>
+              <span class="sub-pill sub-heap">Interactive Storage Lab</span>
+              <h3 style="margin-top:12px;">Play with 4KB pages, B-Trees &amp; WAL</h3>
+              <p>Insert rows into a 4KB slotted page, watch a <code class="inline-code">DiskBTree</code> lookup beam trace <code class="inline-code">row_id -&gt; RecordId</code>, and crash-test the WAL tape.</p>
+            </div>
+            <a class="btn btn-secondary btn-sm" href="/storage/">Open Interactive Storage Lab &rarr;</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cobalt-band">
+      <div class="container">
+        <h2>Ready to watch an entire query move end-to-end?</h2>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:20px;">
+          <a class="btn btn-primary" href="/traces/">Open Animated Traces A–D</a>
+          <a class="btn btn-secondary" href="/storage/">Open 4KB Storage Lab</a>
+        </div>
+      </div>
+      <div class="closing-pixel-bar" aria-hidden="true"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>rustdb · database-engine v0.4.1 · MIT License</span>
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/">Home</a>
+        <a href="/learn/">Learn</a>
+        <a href="/traces/">Traces</a>
+        <a href="/storage/">Storage</a>
+        <a href="/playground/">Playground</a>
+        <a href="/limitations/">Limits</a>
+      </nav>
+      <span>All components verified against src/*.rs</span>
+    </div>
+  </footer>
+
+  <script src="/js/app.js"></script>
+  <script src="/js/data/traces.js"></script>
+  <script src="/js/internals.js"></script>
+</body>
+</html>

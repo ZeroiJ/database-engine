@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Limitations &amp; Honest Status Matrix · rustdb</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="Honest status matrix for rustdb v0.4.1: what works, what is partial, what is missing, safe experiments vs critical data warning." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-title">rustdb</span>
+        <span class="brand-version">v0.4.1</span>
+      </a>
+
+      <div class="header-segments">
+        <button type="button" class="seg-cell seg-dial" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span class="seg-label-desktop" data-theme-label>Dark</span>
+        </button>
+
+        <button type="button" class="seg-cell" data-motion-toggle aria-pressed="false" aria-label="Reduce animations">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+          </svg>
+          <span class="seg-label-desktop" data-motion-label>Motion On</span>
+        </button>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="seg-cell" href="/learn/">Learn</a>
+          <a class="seg-cell" href="/cookbook/">Cookbook</a>
+          <a class="seg-cell" href="/internals/">Internals</a>
+          <a class="seg-cell" href="/traces/">Traces</a>
+          <a class="seg-cell" href="/storage/">Storage</a>
+          <a class="seg-cell" href="/playground/">Playground</a>
+          <a class="seg-cell" href="/limitations/" aria-current="page">Limits</a>
+          <a class="seg-cell" href="https://github.com/zeroij/database-engine" rel="noopener noreferrer" aria-label="GitHub repository">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+          </a>
+        </nav>
+
+        <button type="button" id="mobile-menu-toggle" class="menu-toggle-btn" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Open navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    <ul class="mobile-nav-list">
+      <li><a href="/">Home</a></li>
+      <li><a href="/learn/">Learn — REPL Walkthrough</a></li>
+      <li><a href="/cookbook/">Cookbook — SQL &amp; Errors</a></li>
+      <li><a href="/internals/">Internals — Architecture Map</a></li>
+      <li><a href="/traces/">Traces — Animated Steps A–D</a></li>
+      <li><a href="/storage/">Storage — 4KB, B-Tree &amp; WAL Lab</a></li>
+      <li><a href="/playground/">Playground — Simulated Explorer</a></li>
+      <li><a href="/limitations/" aria-current="page">Limitations — Honest Ledger</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <span class="section-kicker">Honest Engineering Ledger · Verified against v0.4.1</span>
+        <h1>What works, what is rough, and what is missing. <span class="heading-muted">Zero hidden caveats.</span></h1>
+        <p class="lead">
+          <code class="inline-code">rustdb</code> is an educational storage engine built to teach pages, B-Trees, and WAL recovery. Statuses live in <code class="inline-code">js/data/limitations.js</code> so updating this table takes one line edit.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div id="limits-filters" style="display:flex; flex-wrap:wrap; gap:8px;" role="group" aria-label="Filter limitations by status"></div>
+          <span id="limits-counts" class="file-pill"></span>
+        </div>
+
+        <div class="matrix-table-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Status</th>
+                <th>Current Reality</th>
+                <th>Source / Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="limits-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight" id="safe-vs-unsafe">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Practical Guidance</span>
+            <h2>What's safe to try vs <span class="heading-muted">Don't trust with critical data</span></h2>
+          </div>
+        </div>
+
+        <div class="hairline-grid hairline-cols-2">
+          <article class="hairline-cell reveal-card" style="border-top:3px solid var(--status-works-fg);">
+            <div>
+              <span class="status-badge status-works" style="margin-bottom:12px;">Safe &amp; Fun to Try</span>
+              <h3>Great for learning &amp; tinkering</h3>
+              <ul style="margin:0; padding-left:18px; color:var(--text-secondary); display:grid; gap:8px;">
+                <li>Learning how SQL tokens become 4KB pages in <code class="inline-code">mydb.db</code></li>
+                <li>Running <code class="inline-code">bash scripts/demo.sh</code> or small toy tables like <code class="inline-code">users</code></li>
+                <li>Inspecting <code class="inline-code">EXPLAIN</code> plans with secondary indexes on <code class="inline-code">INT</code>/<code class="inline-code">FLOAT</code>/<code class="inline-code">TEXT</code></li>
+                <li>Testing single-server multi-client queries via <code class="inline-code">rustdb-server</code></li>
+                <li>Studying <code class="inline-code">RUSTDBWL</code> WAL append &amp; startup replay</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="hairline-cell reveal-card" style="border-top:3px solid var(--status-missing-fg);">
+            <div>
+              <span class="status-badge status-missing" style="margin-bottom:12px;">Do Not Trust Important Data</span>
+              <h3>Where production databases protect you</h3>
+              <ul style="margin:0; padding-left:18px; color:var(--text-secondary); display:grid; gap:8px;">
+                <li>Storing irreplaceable user or financial data (use SQLite or Postgres)</li>
+                <li>Opening one <code class="inline-code">.db</code> file concurrently from multiple processes (no file lock)</li>
+                <li>Multi-statement atomic transfers (<code class="inline-code">BEGIN</code>/<code class="inline-code">COMMIT</code>/<code class="inline-code">ROLLBACK</code> missing)</li>
+                <li>Storing rows or schema metadata larger than 4,096 bytes per page</li>
+                <li>Workloads expecting relational <code class="inline-code">JOIN</code>s, <code class="inline-code">GROUP BY</code>, or <code class="inline-code">NULL</code></li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cobalt-band">
+      <div class="container">
+        <h2>Explore how each subsystem works under the hood.</h2>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:20px;">
+          <a class="btn btn-primary" href="/internals/">Inspect Architecture</a>
+          <a class="btn btn-secondary" href="/storage/">Open 4KB Storage Lab</a>
+        </div>
+      </div>
+      <div class="closing-pixel-bar" aria-hidden="true"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>rustdb · database-engine v0.4.1 · MIT License</span>
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/">Home</a>
+        <a href="/learn/">Learn</a>
+        <a href="/cookbook/">Cookbook</a>
+        <a href="/internals/">Internals</a>
+        <a href="/traces/">Traces</a>
+        <a href="/storage/">Storage</a>
+        <a href="/playground/">Playground</a>
+      </nav>
+      <span>Edit status entries in website/js/data/limitations.js</span>
+    </div>
+  </footer>
+
+  <script src="/js/app.js"></script>
+  <script src="/js/data/limitations.js"></script>
+  <script src="/js/limitations.js"></script>
+</body>
+</html>

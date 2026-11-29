@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SQL Cookbook, REPL Commands &amp; Common Errors · rustdb</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="description" content="Copyable SQL recipes for rustdb, REPL dot commands, TCP server usage, and common error explanations." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/tokens.css" />
+  <link rel="stylesheet" href="/css/base.css" />
+  <link rel="stylesheet" href="/css/components.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header class="site-header">
+    <div class="header-bar">
+      <a class="brand-link" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"></path>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"></path>
+          </svg>
+        </span>
+        <span class="brand-title">rustdb</span>
+        <span class="brand-version">v0.4.1</span>
+      </a>
+
+      <div class="header-segments">
+        <button type="button" class="seg-cell seg-dial" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <span class="seg-label-desktop" data-theme-label>Dark</span>
+        </button>
+
+        <button type="button" class="seg-cell" data-motion-toggle aria-pressed="false" aria-label="Reduce animations">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+          </svg>
+          <span class="seg-label-desktop" data-motion-label>Motion On</span>
+        </button>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="seg-cell" href="/learn/">Learn</a>
+          <a class="seg-cell" href="/cookbook/" aria-current="page">Cookbook</a>
+          <a class="seg-cell" href="/internals/">Internals</a>
+          <a class="seg-cell" href="/traces/">Traces</a>
+          <a class="seg-cell" href="/storage/">Storage</a>
+          <a class="seg-cell" href="/playground/">Playground</a>
+          <a class="seg-cell" href="/limitations/">Limits</a>
+          <a class="seg-cell" href="https://github.com/zeroij/database-engine" rel="noopener noreferrer" aria-label="GitHub repository">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.14c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.73.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+          </a>
+        </nav>
+
+        <button type="button" id="mobile-menu-toggle" class="menu-toggle-btn" aria-expanded="false" aria-controls="mobile-nav-drawer" aria-label="Open navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    <ul class="mobile-nav-list">
+      <li><a href="/">Home</a></li>
+      <li><a href="/learn/">Learn — REPL Walkthrough</a></li>
+      <li><a href="/cookbook/" aria-current="page">Cookbook — SQL &amp; Errors</a></li>
+      <li><a href="/internals/">Internals — Architecture Map</a></li>
+      <li><a href="/traces/">Traces — Animated Steps A–D</a></li>
+      <li><a href="/storage/">Storage — 4KB, B-Tree &amp; WAL Lab</a></li>
+      <li><a href="/playground/">Playground — Simulated Explorer</a></li>
+      <li><a href="/limitations/">Limitations — Honest Ledger</a></li>
+    </ul>
+  </nav>
+
+  <main id="main-content">
+    <section class="page-banner">
+      <div class="container">
+        <span class="section-kicker">Reference Recipes · Copy &amp; Run</span>
+        <h1>SQL Cookbook &amp; REPL Commands. <span class="heading-muted">What works and common errors.</span></h1>
+        <p class="lead">
+          Quick copyable examples for <code class="inline-code">users(id INT, name TEXT)</code>, REPL dot commands, TCP server mode, and why certain queries error out.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">REPL Tour</span>
+            <h2>Dot commands built into <code class="inline-code">src/main.rs</code></h2>
+          </div>
+          <span class="file-pill">Single-line input · .exit flushes &amp; clears WAL</span>
+        </div>
+
+        <div class="hairline-grid hairline-cols-3">
+          <div class="hairline-cell reveal-card">
+            <div>
+              <div class="card-label">Inspect Tables &amp; Schema</div>
+              <p style="margin:0;"><code class="inline-code">.tables</code> lists table names and row counts. <code class="inline-code">.schema users</code> displays column types (<code class="inline-code">INT</code>, <code class="inline-code">TEXT</code>, <code class="inline-code">FLOAT</code>, <code class="inline-code">BOOLEAN</code>).</p>
+            </div>
+          </div>
+          <div class="hairline-cell reveal-card">
+            <div>
+              <div class="card-label">Indexes &amp; Live Stats</div>
+              <p style="margin:0;"><code class="inline-code">.indexes</code> lists secondary indexes stored on Page 0. <code class="inline-code">.stats</code> shows <code class="inline-code">.db</code> bytes, <code class="inline-code">.wal</code> bytes, and primary B-Tree depth.</p>
+            </div>
+          </div>
+          <div class="hairline-cell reveal-card">
+            <div>
+              <div class="card-label">Dump, Export &amp; Exit</div>
+              <p style="margin:0;"><code class="inline-code">.dump</code> prints SQL to stdout; <code class="inline-code">.export backup.sql</code> writes a file. Always quit with <code class="inline-code">.exit</code> so dirty pages flush cleanly.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-tight">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">SQL Patterns</span>
+            <h2>Copyable SQL &amp; Server Snippets</h2>
+          </div>
+          <a class="btn btn-secondary btn-sm" href="/limitations/">Full SQL status matrix</a>
+        </div>
+
+        <div class="hairline-grid hairline-cols-2">
+          <article class="hairline-cell reveal-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h3 style="margin:0;">1. Create, Insert &amp; Filter</h3>
+              <span class="status-badge status-works">Works</span>
+            </div>
+            <div class="terminal-shell">
+              <div class="terminal-header">
+                <span class="terminal-title">CRUD + WHERE + ORDER BY + LIMIT</span>
+                <button type="button" class="copy-btn" data-copy-target="cook-1"><span data-copy-label>Copy</span></button>
+              </div>
+              <pre class="terminal-body"><code id="cook-1">CREATE TABLE users (id INT, name TEXT);
+INSERT INTO users VALUES (1, 'alice');
+SELECT * FROM users WHERE id = 1 ORDER BY id DESC LIMIT 10;</code></pre>
+            </div>
+            <p style="margin:0; font-size:0.9rem;">Supports <code class="inline-code">=</code>, <code class="inline-code">&gt;</code>, <code class="inline-code">&lt;</code> with <code class="inline-code">AND</code>/<code class="inline-code">OR</code>. No <code class="inline-code">JOIN</code>s, <code class="inline-code">!=</code>, <code class="inline-code">&gt;=</code>, <code class="inline-code">NULL</code>, or <code class="inline-code">(...)</code>.</p>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h3 style="margin:0;">2. Secondary Indexes &amp; EXPLAIN</h3>
+              <span class="status-badge status-partial">Partial</span>
+            </div>
+            <div class="terminal-shell">
+              <div class="terminal-header">
+                <span class="terminal-title">Index + Planner</span>
+                <button type="button" class="copy-btn" data-copy-target="cook-2"><span data-copy-label>Copy</span></button>
+              </div>
+              <pre class="terminal-body"><code id="cook-2">CREATE INDEX idx_id ON users (id);
+EXPLAIN SELECT * FROM users WHERE id = 1;
+DROP INDEX idx_id;</code></pre>
+            </div>
+            <p style="margin:0; font-size:0.9rem;"><code class="inline-code">SELECT</code> uses indexes for single predicates (except <code class="inline-code">&gt;</code>/<code class="inline-code">&lt;</code> on hashed <code class="inline-code">TEXT</code>). <code class="inline-code">UPDATE</code>/<code class="inline-code">DELETE</code> still scan the heap.</p>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h3 style="margin:0;">3. TCP Server &amp; Client</h3>
+              <span class="status-badge status-partial">Partial</span>
+            </div>
+            <div class="terminal-shell">
+              <div class="terminal-header">
+                <span class="terminal-title">Two terminal tabs</span>
+                <button type="button" class="copy-btn" data-copy-target="cook-3"><span data-copy-label>Copy</span></button>
+              </div>
+              <pre class="terminal-body"><code id="cook-3">cargo run --bin rustdb-server -- mydb.db 7878
+cargo run --bin rustdb-client -- localhost 7878</code></pre>
+            </div>
+            <p style="margin:0; font-size:0.9rem;">Never open one <code class="inline-code">.db</code> file in two standalone <code class="inline-code">rustdb</code> processes. Use <code class="inline-code">rustdb-server</code> for shared clients.</p>
+          </article>
+
+          <article class="hairline-cell reveal-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <h3 style="margin:0;">4. Common Errors &amp; Fixes</h3>
+              <span class="status-badge status-verify">Reference</span>
+            </div>
+            <ul style="margin:0; padding-left:18px; color:var(--text-secondary); font-size:0.92rem; display:grid; gap:8px;">
+              <li><code class="inline-code">UnsupportedOp(&gt;=)</code> — Only <code class="inline-code">=</code>, <code class="inline-code">&gt;</code>, <code class="inline-code">&lt;</code> exist in <code class="inline-code">src/lexer.rs</code>.</li>
+              <li><code class="inline-code">Column count mismatch</code> — <code class="inline-code">INSERT</code> expects every column in schema order.</li>
+              <li><code class="inline-code">Page Full / exceeds 4KB</code> — One row or Page 0 catalog exceeded <code class="inline-code">4096</code> bytes.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="closing-cobalt-band">
+      <div class="container">
+        <h2>Curious what happens inside when you run those queries?</h2>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:20px;">
+          <a class="btn btn-primary" href="/internals/">Inspect Engine Architecture</a>
+          <a class="btn btn-secondary" href="/storage/">Play with 4KB Storage Lab</a>
+        </div>
+      </div>
+      <div class="closing-pixel-bar" aria-hidden="true"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <span>rustdb · database-engine v0.4.1 · MIT License</span>
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <a href="/">Home</a>
+        <a href="/learn/">Learn</a>
+        <a href="/internals/">Internals</a>
+        <a href="/traces/">Traces</a>
+        <a href="/storage/">Storage</a>
+        <a href="/limitations/">Limits</a>
+      </nav>
+      <span>Supported syntax verified against src/parser.rs</span>
+    </div>
+  </footer>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

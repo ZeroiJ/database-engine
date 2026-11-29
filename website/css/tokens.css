@@ -1,0 +1,223 @@
+/* ==========================================================================
+   rustdb Design System Tokens — Swiss Architectural Edition (drayhq-inspired)
+   Dark Default ("Obsidian Ink") + Light ("Drafting Paper")
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0a0a0a;
+  --bg-surface: #111113;
+  --bg-elevated: #18181b;
+  --bg-inset: #0e0e10;
+  --bg-terminal: #070709;
+  --bg-terminal-bar: #121215;
+
+  --nav-backdrop: rgba(10, 10, 10, 0.9);
+
+  /* 1px Architectural Hairline Borders */
+  --border-subtle: #242429;
+  --border-strong: #3c3c46;
+
+  /* Ink */
+  --text-primary: #fafafa;
+  --text-secondary: #b4b4be;
+  --text-muted: #82828e;
+  --text-terminal: #f4f4f5;
+  --text-terminal-muted: #8e8e9a;
+
+  /* Signature Electric Cobalt + CTA + Restrained Rust */
+  --brand-cobalt: #1612f8;
+  --brand-cobalt-fg: #818cf8;
+  --brand-cobalt-tint: rgba(22, 18, 248, 0.16);
+  --brand-rust: #f97316;
+  --brand-rust-ink: #0a0a0a;
+  --brand-rust-tint: rgba(249, 115, 22, 0.14);
+
+  --cta-primary-bg: #fafafa;
+  --cta-primary-hover: #e4e4e7;
+  --cta-primary-fg: #0a0a0a;
+
+  --focus-ring: #818cf8;
+
+  /* Restrained Subsystem Accents (Diagrams, Chips & Traces) */
+  --sub-parser-fg: #38bdf8;
+  --sub-parser-bg: rgba(56, 189, 248, 0.1);
+  --sub-parser-border: rgba(56, 189, 248, 0.36);
+
+  --sub-catalog-fg: #a78bfa;
+  --sub-catalog-bg: rgba(167, 139, 250, 0.11);
+  --sub-catalog-border: rgba(167, 139, 250, 0.38);
+
+  --sub-wal-fg: #fbbf24;
+  --sub-wal-bg: rgba(251, 191, 36, 0.11);
+  --sub-wal-border: rgba(251, 191, 36, 0.38);
+
+  --sub-buffer-fg: #34d399;
+  --sub-buffer-bg: rgba(52, 211, 153, 0.1);
+  --sub-buffer-border: rgba(52, 211, 153, 0.36);
+
+  --sub-heap-fg: #fb7185;
+  --sub-heap-bg: rgba(251, 113, 133, 0.11);
+  --sub-heap-border: rgba(251, 113, 133, 0.38);
+
+  --sub-btree-fg: #60a5fa;
+  --sub-btree-bg: rgba(96, 165, 250, 0.11);
+  --sub-btree-border: rgba(96, 165, 250, 0.38);
+
+  --sub-exec-fg: #2dd4bf;
+  --sub-exec-bg: rgba(45, 212, 191, 0.1);
+  --sub-exec-border: rgba(45, 212, 191, 0.36);
+
+  /* Status Badges */
+  --status-works-fg: #4ade80;
+  --status-works-bg: rgba(34, 197, 94, 0.12);
+  --status-works-border: rgba(74, 222, 128, 0.38);
+
+  --status-partial-fg: #fbbf24;
+  --status-partial-bg: rgba(245, 158, 11, 0.12);
+  --status-partial-border: rgba(251, 191, 36, 0.38);
+
+  --status-verify-fg: #38bdf8;
+  --status-verify-bg: rgba(56, 189, 248, 0.12);
+  --status-verify-border: rgba(56, 189, 248, 0.38);
+
+  --status-missing-fg: #f87171;
+  --status-missing-bg: rgba(239, 68, 68, 0.12);
+  --status-missing-border: rgba(248, 113, 113, 0.38);
+
+  --status-planned-fg: #c084fc;
+  --status-planned-bg: rgba(168, 85, 247, 0.12);
+  --status-planned-border: rgba(192, 132, 252, 0.38);
+
+  /* Typography (Geist for UI/Display + JetBrains Mono for SQL/Code/Nav) */
+  --font-display: "Geist", system-ui, -apple-system, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Spacing & Radii */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  /* Shadows (minimal — grids stay flat 1px hairline) */
+  --shadow-window: 0 24px 64px rgba(0, 0, 0, 0.55);
+
+  /* Motion */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-med: 240ms;
+  --dur-trace: 340ms;
+  --nav-height: 56px;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #ffffff;
+  --bg-surface: #f7f7f8;
+  --bg-elevated: #ededf0;
+  --bg-inset: #f2f2f5;
+  --bg-terminal: #0b0c10;
+  --bg-terminal-bar: #16171d;
+
+  --nav-backdrop: rgba(255, 255, 255, 0.92);
+
+  --border-subtle: #e4e4e7;
+  --border-strong: #a1a1aa;
+
+  --text-primary: #0a0a0a;
+  --text-secondary: #44444d;
+  --text-muted: #686873;
+  --text-terminal: #f4f4f5;
+  --text-terminal-muted: #9ca3af;
+
+  --brand-cobalt: #1612f8;
+  --brand-cobalt-fg: #1612f8;
+  --brand-cobalt-tint: rgba(22, 18, 248, 0.08);
+  --brand-rust: #c2410c;
+  --brand-rust-ink: #ffffff;
+  --brand-rust-tint: rgba(194, 65, 12, 0.09);
+
+  --cta-primary-bg: #0a0a0a;
+  --cta-primary-hover: #27272a;
+  --cta-primary-fg: #ffffff;
+
+  --focus-ring: #1612f8;
+
+  /* Subsystem Accents (Light Mode >= 4.5:1) */
+  --sub-parser-fg: #0369a1;
+  --sub-parser-bg: rgba(3, 105, 161, 0.08);
+  --sub-parser-border: rgba(3, 105, 161, 0.32);
+
+  --sub-catalog-fg: #6d28d9;
+  --sub-catalog-bg: rgba(109, 40, 217, 0.08);
+  --sub-catalog-border: rgba(109, 40, 217, 0.32);
+
+  --sub-wal-fg: #b45309;
+  --sub-wal-bg: rgba(180, 83, 9, 0.09);
+  --sub-wal-border: rgba(180, 83, 9, 0.34);
+
+  --sub-buffer-fg: #047857;
+  --sub-buffer-bg: rgba(4, 120, 87, 0.08);
+  --sub-buffer-border: rgba(4, 120, 87, 0.32);
+
+  --sub-heap-fg: #be123c;
+  --sub-heap-bg: rgba(190, 18, 60, 0.08);
+  --sub-heap-border: rgba(190, 18, 60, 0.32);
+
+  --sub-btree-fg: #1d4ed8;
+  --sub-btree-bg: rgba(29, 78, 216, 0.08);
+  --sub-btree-border: rgba(29, 78, 216, 0.32);
+
+  --sub-exec-fg: #0f766e;
+  --sub-exec-bg: rgba(15, 118, 110, 0.08);
+  --sub-exec-border: rgba(15, 118, 110, 0.32);
+
+  --status-works-fg: #15803d;
+  --status-works-bg: rgba(21, 128, 61, 0.09);
+  --status-works-border: rgba(21, 128, 61, 0.34);
+
+  --status-partial-fg: #b45309;
+  --status-partial-bg: rgba(180, 83, 9, 0.1);
+  --status-partial-border: rgba(180, 83, 9, 0.34);
+
+  --status-verify-fg: #0369a1;
+  --status-verify-bg: rgba(3, 105, 161, 0.09);
+  --status-verify-border: rgba(3, 105, 161, 0.34);
+
+  --status-missing-fg: #b91c1c;
+  --status-missing-bg: rgba(185, 28, 28, 0.09);
+  --status-missing-border: rgba(185, 28, 28, 0.34);
+
+  --status-planned-fg: #6d28d9;
+  --status-planned-bg: rgba(109, 40, 217, 0.09);
+  --status-planned-border: rgba(109, 40, 217, 0.34);
+
+  --shadow-window: 0 24px 64px rgba(10, 10, 10, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-med: 0ms;
+    --dur-trace: 0ms;
+  }
+}
+
+html[data-reduced-motion="true"] {
+  --dur-fast: 0ms;
+  --dur-med: 0ms;
+  --dur-trace: 0ms;
+}
